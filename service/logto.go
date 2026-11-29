@@ -95,6 +95,7 @@ type LogtoUserIdentities struct {
 }
 
 type FetchLogtoUsersResponse struct {
+	IsSuspended   bool                           `json:"isSuspended"`
 	Id            string                         `json:"id"`
 	UserName      string                         `json:"username"`
 	PrimaryEmail  string                         `json:"primaryEmail"`

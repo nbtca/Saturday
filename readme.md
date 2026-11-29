@@ -25,6 +25,7 @@ Related projects:
 | `LOGTO_APP_SECRET`         | Logto app secret              |
 | `LOGTO_ENDPOINT`           | Logto endpoint URL            |
 | `LOGTO_WEBHOOK_SECRET`     | Logto webhook signing key     |
+| `LOGTO_REPAIR_MEMBER_ROLE_ID` | ID of the `Repair Member` user role. Required to grant a missing role. The management application needs permission to read users and roles and assign user roles. |
 | `TESTING_LOGTO_USER_ID`       | Logto test user ID (optional) |
 | `GITHUB_OWNER`             | GitHub repo owner             |
 | `GITHUB_REPO`              | GitHub repository name        |

@@ -1,0 +1,53 @@
+package repo
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/jmoiron/sqlx"
+	"github.com/nbtca/saturday/model"
+)
+
+func TestProvisionMemberRetryAndConflict(t *testing.T) {
+	dsn := os.Getenv("TEST_DB_DATASOURCE")
+	if dsn == "" {
+		t.Skip("TEST_DB_DATASOURCE is not set")
+	}
+	prev := db
+	db = sqlx.MustConnect("postgres", dsn)
+	t.Cleanup(func() { db.Close(); db = prev })
+	m := model.Member{MemberId: "9900000123", LogtoId: "provision-fixture", Name: "Test", Section: "Class"}
+	var count int
+	if err := db.Get(&count, "SELECT count(*) FROM member WHERE member_id IN ($1,$2) OR logto_id=$3", m.MemberId, "9900000124", m.LogtoId); err != nil || count != 0 {
+		t.Fatalf("expected unused test IDs: count=%d err=%v", count, err)
+	}
+	t.Cleanup(func() {
+		db.MustExec("DELETE FROM member_role_relation WHERE member_id IN ($1,$2)", m.MemberId, "9900000124")
+		db.MustExec("DELETE FROM member WHERE member_id IN ($1,$2)", m.MemberId, "9900000124")
+	})
+	ctx := context.Background()
+	for _, active := range []bool{false, true, true} {
+		if err := ProvisionMember(ctx, m, active); err != nil {
+			t.Fatal(err)
+		}
+		var role string
+		if err := db.Get(&role, "SELECT role FROM member_view WHERE member_id=$1 AND logto_id=$2 AND password<>''", m.MemberId, m.LogtoId); err != nil {
+			t.Fatal(err)
+		}
+		if active && role != "member" || !active && role != "member_inactive" {
+			t.Fatalf("unexpected role %s", role)
+		}
+	}
+	other := m
+	other.LogtoId = "other-fixture"
+	if err := ProvisionMember(ctx, other, true); !errors.Is(err, ErrMemberConflict) {
+		t.Fatalf("student number reuse: %v", err)
+	}
+	other = m
+	other.MemberId = "9900000124"
+	if err := ProvisionMember(ctx, other, true); !errors.Is(err, ErrMemberConflict) {
+		t.Fatalf("Logto ID reuse: %v", err)
+	}
+}

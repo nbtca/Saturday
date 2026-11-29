@@ -357,6 +357,13 @@ func SetupRouter() *chi.Mux {
 
 	// Admin authenticated endpoints
 	huma.Register(api, huma.Operation{
+		OperationID: "provision-repair-member",
+		Method:      http.MethodPut,
+		Path:        "/members/{MemberId}/provision",
+		Summary:     "Provision a verified repair member",
+		Tags:        []string{"Member", "Admin"},
+	}, MemberRouterApp.Provision)
+	huma.Register(api, huma.Operation{
 		OperationID: "create-members",
 		Method:      http.MethodPost,
 		Path:        "/members",

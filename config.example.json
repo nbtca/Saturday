@@ -18,6 +18,7 @@
     "receiver_address": "<REDACTED>"
   },
   "logto": {
+    "repair_member_role_id": "",
     "appid": "<REDACTED>",
     "app_secret": "<REDACTED>",
     "endpoint": "https://auth.app.nbtca.space",
