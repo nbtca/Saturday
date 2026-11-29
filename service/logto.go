@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -123,7 +122,6 @@ func (l LogtoService) FetchUsers(request FetchLogtoUsersRequest) ([]FetchLogtoUs
 	}
 	requestURL, _ := url.JoinPath(l.BaseURL, "/api/users")
 	requestURL = requestURL + "?" + query.Encode()
-	log.Println(requestURL)
 	req, _ := http.NewRequest("GET", requestURL, nil)
 	token, err := l.getToken()
 	if err != nil {

@@ -8,9 +8,28 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/spf13/viper"
 )
+
+// FindActiveUserByEmail returns nil when the address cannot identify one active account.
+func (l LogtoService) FindActiveUserByEmail(email string) (*FetchLogtoUsersResponse, error) {
+	users, err := l.FetchUsers(FetchLogtoUsersRequest{
+		PageSize: 2,
+		SearchParams: map[string]interface{}{
+			"search.primaryEmail": email,
+			"mode.primaryEmail":   "exact",
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(users) != 1 || users[0].Id == "" || users[0].IsSuspended || !strings.EqualFold(users[0].PrimaryEmail, email) {
+		return nil, nil
+	}
+	return &users[0], nil
+}
 
 // Assign only the configured human Repair Member role, preserving all other roles.
 func (l LogtoService) GrantRepairMember(ctx context.Context, userID string) error {

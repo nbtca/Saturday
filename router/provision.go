@@ -18,7 +18,7 @@ type ProvisionMemberInput struct {
 	AdminAuthInput
 	MemberId string `path:"MemberId" pattern:"^[0-9]{10}$"`
 	Body     struct {
-		LogtoID string `json:"logtoId" pattern:"^[A-Za-z0-9_-]{1,50}$"`
+		LogtoID string `json:"logtoId,omitempty" pattern:"^[A-Za-z0-9_-]{1,50}$"`
 		Email   string `json:"email" format:"email"`
 		Name    string `json:"name" minLength:"1" maxLength:"20"`
 		Section string `json:"section" minLength:"1" maxLength:"20"`
@@ -38,12 +38,15 @@ func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*u
 		return nil, huma.Error422UnprocessableEntity("Name and class are required")
 	}
 	l := service.LogtoServiceApp
-	user, err := l.FetchUserById(in.Body.LogtoID)
+	user, err := l.FindActiveUserByEmail(in.Body.Email)
 	if err != nil {
 		return nil, huma.Error502BadGateway("Unable to look up the Logto account")
 	}
-	if user.Id != in.Body.LogtoID || user.IsSuspended || !strings.EqualFold(user.PrimaryEmail, in.Body.Email) {
-		return nil, huma.Error409Conflict("Check the Logto user ID, primary email and account status")
+	if user == nil {
+		return nil, huma.Error409Conflict("Check the primary email and account status: a unique active Logto account is required")
+	}
+	if in.Body.LogtoID != "" && user.Id != in.Body.LogtoID {
+		return nil, huma.Error409Conflict("The supplied Logto user ID does not match the primary email")
 	}
 	roles, err := l.FetchUserRole(user.Id)
 	if err != nil {
