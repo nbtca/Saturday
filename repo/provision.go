@@ -44,7 +44,7 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 			gen_random_uuid()::text,$6,now(),now())`, m.MemberId, m.LogtoId, m.Name, m.Section, m.Alias, m.CreatedBy)
 	} else {
 		r := rows[0]
-		if len(rows) != 1 || r.ID != m.MemberId || (r.LogtoID != "" && r.LogtoID != m.LogtoId) ||
+		if len(rows) != 1 || r.ID != m.MemberId || r.LogtoID != m.LogtoId ||
 			r.Name != m.Name || r.Section != m.Section || (r.Role != "member" && r.Role != "member_inactive") {
 			return ErrMemberConflict
 		}

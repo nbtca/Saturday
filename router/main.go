@@ -355,14 +355,23 @@ func SetupRouter() *chi.Mux {
 		Tags:        []string{"Event", "Member"},
 	}, EventRouterApp.DeletePhoto)
 
-	// Admin authenticated endpoints
+	huma.Register(api, huma.Operation{
+		OperationID: "invite-repair-member",
+		Method:      http.MethodPost,
+		Path:        "/member-invitations",
+		Summary:     "Email a repair team invitation",
+		Tags:        []string{"Member", "Admin"},
+	}, MemberRouterApp.Invite)
+
 	huma.Register(api, huma.Operation{
 		OperationID: "provision-repair-member",
 		Method:      http.MethodPut,
-		Path:        "/members/{MemberId}/provision",
-		Summary:     "Provision a verified repair member",
-		Tags:        []string{"Member", "Admin"},
+		Path:        "/member-invitations/accept/{MemberId}",
+		Summary:     "Accept a repair team invitation",
+		Tags:        []string{"Member", "Private"},
 	}, MemberRouterApp.Provision)
+
+	// Admin authenticated endpoints
 	huma.Register(api, huma.Operation{
 		OperationID: "create-members",
 		Method:      http.MethodPost,

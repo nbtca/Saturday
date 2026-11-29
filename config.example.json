@@ -45,7 +45,8 @@
     "port": 4000
   },
   "web": {
-    "hostname": "nbtca.space"
+    "hostname": "nbtca.space",
+    "repair_invitation_url": ""
   },
   "notification": {
     "batch_size": 50,

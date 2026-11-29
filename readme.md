@@ -16,6 +16,7 @@ Related projects:
 | `ALIYUN_ACCESS_KEY_SECRET` | Aliyun access key secret      |
 | `WECHAT_APPID`             | WeChat app ID                 |
 | `WECHAT_SECRET`            | WeChat secret                 |
+| `WEB_REPAIR_INVITATION_URL` | Absolute HTTPS URL of the approved repair registration page (route `/repair/invitation`). Configure its Logto callback origin before sending invitations. |
 | `MAIL_HOST`                | SMTP server host              |
 | `MAIL_PORT`                | SMTP port (e.g., 465)         |
 | `MAIL_USERNAME`            | SMTP username                 |
