@@ -480,5 +480,5 @@ func (er EventRouter) Cancel(ctx context.Context, input *CancelClientEventInput)
 var EventRouterApp = EventRouter{}
 
 func canViewEvent(event model.Event, auth *middleware.AuthContext, clientId int64) bool {
-	return auth.Role == "admin" || (auth.ID != "" && event.MemberId == auth.ID) || event.ClientId == clientId
+	return service.CanViewEvent(event, model.Identity{Id: auth.ID, Role: auth.Role, ClientId: clientId})
 }

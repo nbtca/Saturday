@@ -65,15 +65,12 @@ func GetEventById(id int64) (model.Event, error) {
 	if err != nil {
 		return model.Event{}, err
 	}
+	defer conn.Rollback()
 	joinEvent := JoinEvent{}
 	if err := conn.Get(&joinEvent, getEventSql, getEventArgs...); err != nil {
-		if err == sql.ErrNoRows {
-			return model.Event{}, err
-		}
-		conn.Rollback()
 		return model.Event{}, err
 	}
-	defer util.RollbackOnErr(err, conn)
+
 	event := joinEvent.ToEvent()
 	if err = conn.Select(&event.Logs, getLogSql, getLogArgs...); err != nil {
 		return model.Event{}, err
