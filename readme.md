@@ -7,10 +7,16 @@ Related projects:
 - [Sunday](https://github.com/nbtca/Sunday) (Web frontend)
 - [Hawaii](https://github.com/nbtca/Hawaii) (WeChat mini program)
 
+## MCP server
+
+See [read-only MCP access](docs/mcp.md) for Logto setup, tools and the disposable PostgreSQL test.
+
 ## Configuration
 
 | Key                        | Description                   |
 | -------------------------- | ----------------------------- |
+| `MCP_ENABLED` | Enable authenticated MCP tools and discovery (default false) |
+| `MCP_ORIGIN` | External origin such as `https://api.nbtca.space`, required when MCP is enabled |
 | `DB_DATASOURCE`            | PostgreSQL connection string  |
 | `ALIYUN_ACCESS_KEY_ID`     | Aliyun access key ID          |
 | `ALIYUN_ACCESS_KEY_SECRET` | Aliyun access key secret      |

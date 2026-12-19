@@ -76,7 +76,7 @@ func GetMemberByGithubId(githubId string) (model.Member, error) {
 }
 
 func GetMembers(offset uint64, limit uint64) ([]model.Member, error) {
-	sql, args, _ := getMemberStatement().Offset(offset).Limit(limit).ToSql()
+	sql, args, _ := getMemberStatement().OrderBy("member_id").Offset(offset).Limit(limit).ToSql()
 	members := []model.Member{}
 	if err := db.Select(&members, sql, args...); err != nil {
 		return []model.Member{}, err

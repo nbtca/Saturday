@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
+	"github.com/nbtca/saturday/internal/mcpserver"
 	"github.com/nbtca/saturday/middleware"
 	"github.com/nbtca/saturday/service"
 	"github.com/nbtca/saturday/util"
@@ -63,6 +64,12 @@ func SetupRouter() *chi.Mux {
 		},
 		MaxAge: int((12 * time.Hour).Seconds()),
 	}))
+
+	if viper.GetBool("mcp.enabled") {
+		if err := mcpserver.Mount(router, viper.GetString("mcp.origin"), viper.GetString("logto.endpoint")); err != nil {
+			panic(err)
+		}
+	}
 
 	// Create Huma API
 	config := huma.DefaultConfig("Saturday API", "1.0.0")

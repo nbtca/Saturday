@@ -59,3 +59,14 @@ func CreateClient(client *model.Client) error {
 	client.ClientId = id
 	return nil
 }
+
+// FindAccountLinks uses scalar subqueries so duplicate links fail closed
+// instead of selecting an arbitrary account. Missing links stay empty.
+func FindAccountLinks(subject string) (string, int64, error) {
+	var member sql.NullString
+	var client sql.NullInt64
+	err := db.QueryRow(`SELECT
+    (SELECT member_id FROM member WHERE logto_id = $1),
+    (SELECT client_id FROM client WHERE logto_id = $1)`, subject).Scan(&member, &client)
+	return member.String, client.Int64, err
+}

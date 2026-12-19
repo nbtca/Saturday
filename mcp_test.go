@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/golang-jwt/jwt/v4"
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nbtca/saturday/router"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
+)
+
+type fixture struct {
+	origin, issuer string
+	key            ed25519.PrivateKey
+	oauth          *http.ServeMux
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	t.Cleanup(viper.Reset)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/oidc/jwks", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: pub, Use: "sig", Algorithm: "EdDSA"}}})
+	})
+	provider := httptest.NewServer(mux)
+	t.Cleanup(provider.Close)
+	api := httptest.NewUnstartedServer(nil)
+	origin := "http://" + api.Listener.Addr().String()
+	viper.Set("mcp.enabled", true)
+	viper.Set("mcp.origin", origin)
+	viper.Set("logto.endpoint", provider.URL)
+	api.Config.Handler = router.SetupRouter()
+	api.Start()
+	t.Cleanup(api.Close)
+	return &fixture{origin, provider.URL + "/oidc", key, mux}
+}
+
+func (f *fixture) token(t *testing.T, sub string, roles []string, overrides jwt.MapClaims) string {
+	t.Helper()
+	claims := jwt.MapClaims{"iss": f.issuer, "aud": f.origin + "/mcp", "sub": sub, "exp": time.Now().Add(time.Hour).Unix(), "scope": "events:read members:read", "saturday_roles": roles}
+	for k, v := range overrides {
+		claims[k] = v
+	}
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims).SignedString(f.key)
+	require.NoError(t, err)
+	return raw
+}
+
+func TestMCPDisabled(t *testing.T) {
+	r := router.SetupRouter()
+	for _, path := range []string{"/mcp", "/.well-known/oauth-protected-resource/mcp"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		require.Equal(t, 404, w.Code)
+	}
+}
+
+func TestMCPAuth(t *testing.T) {
+	f := newFixture(t)
+	check := func(token, origin string, status int) {
+		t.Helper()
+		req, err := http.NewRequest("POST", f.origin+"/mcp", nil)
+		require.NoError(t, err)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		require.Equal(t, status, res.StatusCode)
+		if status == 401 {
+			require.Contains(t, res.Header.Get("WWW-Authenticate"), f.origin+"/.well-known/oauth-protected-resource/mcp")
+		}
+	}
+	check("", "", 401)
+	check("legacy.jwt.token", "", 401)
+	check("", "https://untrusted.example", 403)
+	for _, invalid := range []jwt.MapClaims{{"iss": "other"}, {"aud": "web-client"}, {"exp": 1}, {"aud": []string{f.origin + "/mcp", "other"}}, {"sub": ""}, {"saturday_roles": nil}} {
+		check(f.token(t, "client", []string{}, invalid), "", 401)
+	}
+	check(f.token(t, "client", []string{}, jwt.MapClaims{"scope": "other"}), "", 403)
+	other := *f
+	_, other.key, _ = ed25519.GenerateKey(rand.Reader)
+	check(other.token(t, "client", []string{}, nil), "", 401)
+}
+
+func (f *fixture) connect(t *testing.T, token string) *mcp.ClientSession {
+	t.Helper()
+	transport := &mcp.StreamableClientTransport{Endpoint: f.origin + "/mcp", HTTPClient: oauth2.NewClient(t.Context(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}))}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), transport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { session.Close() })
+	return session
+}
+
+func TestMCPScopes(t *testing.T) {
+	f := newFixture(t)
+	s := f.connect(t, f.token(t, "client", []string{}, jwt.MapClaims{"scope": "members:read"}))
+	tools, err := s.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, tools.Tools, 2)
+	_, err = s.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_events", Arguments: map[string]any{}})
+	require.Error(t, err)
+	events := f.connect(t, f.token(t, "client", []string{}, jwt.MapClaims{"scope": "events:read"}))
+	tools, err = events.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, tools.Tools, 3)
+	_, err = events.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
+	require.Error(t, err)
+}
+
+// Exercise discovery and PKCE using the real SDK. Only the external authorization
+// server and the interactive sign-in/consent step are simulated.
+func (f *fixture) authorize(t *testing.T, subject string) *mcp.ClientSession {
+	t.Helper()
+	const clientID = "https://client.example/metadata.json"
+	const callback = "http://127.0.0.1:8000/callback"
+	f.oauth.HandleFunc("/oidc/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                f.issuer,
+			"authorization_endpoint":                f.issuer + "/auth",
+			"token_endpoint":                        f.issuer + "/token",
+			"code_challenge_methods_supported":      []string{"S256"},
+			"response_types_supported":              []string{"code"},
+			"client_id_metadata_document_supported": true,
+			"token_endpoint_auth_methods_supported": []string{"none"},
+		})
+	})
+	access := f.token(t, subject, []string{}, nil)
+	f.oauth.HandleFunc("/oidc/token", func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("resource") != f.origin+"/mcp" || r.FormValue("client_id") != clientID || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != r.FormValue("code") {
+			http.Error(w, "bad exchange", 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 3600})
+	})
+	for _, allow := range []bool{false, true} {
+		handler, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
+			ClientIDMetadataDocumentConfig: &auth.ClientIDMetadataDocumentConfig{URL: clientID}, RedirectURL: callback,
+			AuthorizationCodeFetcher: func(ctx context.Context, a *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+				u, err := url.Parse(a.URL)
+				if err != nil {
+					return nil, err
+				}
+				q := u.Query()
+				if q.Get("client_id") != clientID || q.Get("resource") != f.origin+"/mcp" || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback || !strings.Contains(q.Get("scope"), "events:read") {
+					return nil, errors.New("invalid authorization request")
+				}
+				if !allow {
+					return nil, errors.New("consent denied")
+				}
+				return &auth.AuthorizationResult{Code: q.Get("code_challenge"), State: q.Get("state")}, nil
+			},
+		})
+		require.NoError(t, err)
+		s, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.origin + "/mcp", OAuthHandler: handler}, nil)
+		if !allow {
+			require.ErrorContains(t, err, "consent denied")
+			continue
+		}
+		require.NoError(t, err)
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	t.Fatal("authorization failed")
+	return nil
+}
+
+func TestMCPCIMD(t *testing.T) {
+	s := newFixture(t).authorize(t, "client")
+	list, err := s.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var names []string
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+		require.True(t, tool.Annotations.ReadOnlyHint)
+	}
+	require.ElementsMatch(t, []string{"list_events", "list_my_events", "get_event", "list_members", "get_member"}, names)
+}
