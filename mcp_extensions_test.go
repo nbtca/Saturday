@@ -226,6 +226,34 @@ func testWebhookRequests(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 	const name = "repair.status_changed"
 	destination := object{"mode": "webhook", "url": endpoint, "secret": "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))}
+	// Also exercise the legacy ChatGPT request with empty filters, null
+	// cursor and no MCP routing headers. The fixture only caches verification.
+	for _, method := range []string{"events/subscribe", "events/unsubscribe"} {
+		d := object{"mode": "webhook", "url": endpoint}
+		if method == "events/subscribe" {
+			d["secret"] = destination["secret"]
+		}
+		body, err := json.Marshal(object{"jsonrpc": "2.0", "id": 2, "method": method, "params": object{
+			"name": "repair.created", "arguments": object{}, "cursor": nil, "delivery": d,
+		}})
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.origin+"/mcp", bytes.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Mcp-Protocol-Version", "2025-03-26")
+		response, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		var reply object
+		err = json.NewDecoder(response.Body).Decode(&reply)
+		response.Body.Close()
+		require.NoError(t, err)
+		require.Contains(t, reply, "result")
+		if method == "events/subscribe" {
+			require.NotEmpty(t, reply["result"].(object)["id"])
+		}
+	}
 	args := object{"name": name, "arguments": object{"eventId": 8, "status": "closed"}, "delivery": destination, "ttlMs": 30000, "cursor": "0", "maxAgeMs": 60000}
 	out := f.extension(t, token, "events/subscribe", name, args, 200)
 	require.Contains(t, out, "result")

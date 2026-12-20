@@ -4,6 +4,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -97,6 +99,15 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 		serveEvents(w, r, transport, p.events && hooks != nil)
 	}))
 	r.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		// Account for transport or authorization failures before SDK dispatch.
+		switch method := r.Header.Get("Mcp-Method"); method {
+		case "events/subscribe", "events/unsubscribe", "events/list":
+			response := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			w = response
+			defer func() {
+				log.Printf("MCP %s http=%d webhooks=%t name_header=%t", method, response.Status(), hooks != nil, r.Header.Get("Mcp-Name") != "")
+			}()
+		}
 		if origins := r.Header.Values("Origin"); len(origins) > 0 && (len(origins) != 1 || origins[0] != origin) {
 			http.Error(w, "invalid origin", http.StatusForbidden)
 			return
