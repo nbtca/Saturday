@@ -15,17 +15,15 @@ func CanViewEvent(event model.Event, viewer model.Identity) bool {
 }
 
 // LookupViewer resolves existing links only. A member can also own client requests.
-func LookupViewer(subject, role string) (model.Identity, error) {
+func LookupViewer(subject string) (model.Identity, error) {
 	memberID, clientID, err := repo.FindAccountLinks(subject)
 	if err != nil {
 		return model.Identity{}, errors.New("account links unavailable")
 	}
-	viewer := model.Identity{Role: role, ClientId: clientID}
-	if role == "admin" || role == "member" {
-		if memberID == "" {
-			return model.Identity{}, errors.New("member account unavailable")
-		}
-		viewer.Id = memberID
+	// Local membership only confers assignment access, even for admins.
+	viewer := model.Identity{Id: memberID, Role: "client", ClientId: clientID}
+	if memberID != "" {
+		viewer.Role = "member"
 	}
 	return viewer, nil
 }
