@@ -64,14 +64,14 @@ func SaveSubscription(ctx context.Context, s *Subscription, seal func([]byte) ([
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO repair_subscription
- (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,member_id,status,position,expires_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
- ON CONFLICT(id) DO UPDATE SET credentials=EXCLUDED.credentials, verified_at=EXCLUDED.verified_at,
+ (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,member_id,status,position,expires_at,recipient)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ ON CONFLICT(id) DO UPDATE SET recipient=EXCLUDED.recipient,credentials=EXCLUDED.credentials, verified_at=EXCLUDED.verified_at,
  expires_at=EXCLUDED.expires_at,position=EXCLUDED.position,
  next_attempt=CASE WHEN repair_subscription.expires_at<=now() THEN now() ELSE repair_subscription.next_attempt END,
  attempts=CASE WHEN repair_subscription.expires_at<=now() THEN 0 ELSE repair_subscription.attempts END,
  lease=CASE WHEN repair_subscription.expires_at<=now() THEN '' ELSE repair_subscription.lease END`,
-		s.ID, s.OwnerID, s.EndpointHash, s.VerifiedAt, encrypted, s.Name, s.EventID, s.MemberID, s.Status, s.Position, s.ExpiresAt)
+		s.ID, s.OwnerID, s.EndpointHash, s.VerifiedAt, encrypted, s.Name, s.EventID, s.MemberID, s.Status, s.Position, s.ExpiresAt, s.Recipient)
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func ClaimSubscription(ctx context.Context, lease string) (*Subscription, error)
  WHERE expires_at>now() AND next_attempt<=now()
  AND position<(SELECT COALESCE(max(position),0) FROM repair_journal)
  ORDER BY next_attempt FOR UPDATE SKIP LOCKED LIMIT 1)
- RETURNING id,name,event_id,member_id,status,position,credentials,expires_at,attempts,lease`, lease)
+ RETURNING id,name,recipient,event_id,member_id,status,position,credentials,expires_at,attempts,lease`, lease)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

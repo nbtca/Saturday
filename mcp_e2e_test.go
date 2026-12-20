@@ -75,7 +75,7 @@ func TestMCPPostgres(t *testing.T) {
 		require.NotContains(t, mine, "Tablet")
 	}
 	require.Contains(t, call(bob, "list_my_events", args{}), "Tablet")
-	require.JSONEq(t, `{"events":[]}`, call(connect("unlinked"), "list_my_events", args{}))
+	require.JSONEq(t, `{"events":[],"linkRequired":true,"hasMore":false}`, call(connect("unlinked"), "list_my_events", args{}))
 	for _, s := range []*mcp.ClientSession{alex, kim, alice} {
 		require.Contains(t, call(s, "get_event", args{"eventId": 1}), "history")
 	}
@@ -110,7 +110,7 @@ func TestMCPPostgres(t *testing.T) {
 	_, err = db.Exec("UPDATE user_role SET role_id = 0 WHERE user_id IN (SELECT id FROM users WHERE logto_id IN ('alex','kim'))")
 	require.NoError(t, err)
 	for _, session := range []*mcp.ClientSession{alex, kim} {
-		require.JSONEq(t, `{"events":[]}`, call(session, "list_my_events", args{}))
+		require.JSONEq(t, `{"events":[],"linkRequired":true,"hasMore":false}`, call(session, "list_my_events", args{}))
 		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
 	}
 	// Duplicate links are rejected at write time.
@@ -122,6 +122,7 @@ func TestMCPPostgres(t *testing.T) {
 	testRepairFeed(t, f, db)
 	testRepairTransitions(t, f, db)
 	testWebhookRequests(t, db)
+	t.Run("repair workflow", func(t *testing.T) { testRepairWorkflow(t, f, db) })
 	t.Run("HTTP ticket identifiers", func(t *testing.T) {
 		var id string
 		require.NoError(t, db.QueryRow("SELECT id FROM event WHERE number=1").Scan(&id))

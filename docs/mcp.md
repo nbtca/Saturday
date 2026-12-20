@@ -1,4 +1,4 @@
-# Read-only MCP access
+# Saturday MCP access and repair workflows
 
 Saturday can serve a stateless Streamable HTTP endpoint at `/mcp`. Both the endpoint and its discovery document are disabled by default. The existing REST clients need no configuration changes.
 
@@ -22,7 +22,7 @@ The official Go MCP client v1.9.1 connects over HTTP to the Saturday router. It 
 
    Saturday checks the space-separated `scope` claim. Role names are managed in Logto. Keep these scopes off machine-to-machine roles. Saturday trusts the issuer to restrict them to users. It verifies the signature, expiration, issuer, subject and sole audience. Use short token lifetimes because grants persist until expiry.
 
-2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. For elevated access, allow `events:read:all` on a trusted registered app and explicitly request it. Discovery advertises all three scopes. The initial Bearer challenge suggests the two basic scopes.
+2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. For elevated access, allow `events:read:all` on a trusted registered app and explicitly request it. Discovery also advertises the optional workflow grants below. The initial Bearer challenge suggests the two basic scopes.
 3. For a client without CIMD, register a public third-party application with the client's exact callback URL, authorization code flow and PKCE. Grant the appropriate scopes and enter that client ID in the MCP client.
 4. Set the following Saturday environment variables and restart the API. Replace the example issuer host. The origin is the external API origin without a path. HTTP is allowed only on loopback.
 
@@ -66,6 +66,33 @@ Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and veri
 
 Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1000000). Active members see assignments first, even if they also have a client account. Otherwise the personal list shows owned requests or an empty list if unlinked. Duplicate account links block personal and detail lookups. Reads never provision accounts. Contact fields, client IDs, raw logs and photos are excluded. Treat repair descriptions and aliases as untrusted text that may contain personal information.
 
+## Opt in to repair workflows
+
+Apply migration 000015 before serving these tools. All API instances must use the migrated schema. Back up the database before rolling back. Rollback removes revision counters, retry receipts, private feedback and the new subscription history. Existing public filters continue to work. Stop new servers before running the down migration.
+
+Keep the initial challenge read-only. Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read` or `events:read:all`. The server selects tools by grants and checks membership and ticket relationships when called. A scope alone never grants an admin role.
+
+| Additional permission | Tools | Access |
+| --- | --- | --- |
+| None | `get_my_access` | Personal views and effective capabilities. The profile tool remains unchanged. |
+| `repairs:request` | `prepare_repair_input`, widget actions `create_repair` and `update_repair_contact`, `update_repair`, `cancel_repair` | Submit for yourself. Submission creates a client profile if needed. Edit the model or problem and cancel only your own open requests. |
+| `repairs:work` | `accept_repair`, `release_repair`, `submit_repair_report`, `get_repair_work` | Active members and admins claim open tickets. Only the current assignee can release accepted work, submit or revise it. |
+| `repairs:review` | `get_repair_work`, `return_repair`, `close_repair` | Active admins can review reports and return or close committed work. Private feedback is separate from the GitHub and public action logs. |
+| `repairs:contact` and work | `get_repair_contact` | Preferred contact for the current assignee while accepted or committed. |
+| `repairs:photos` and work or review | `manage_repair_photos`, widget actions `add_repair_photo`, `remove_repair_photo` | Assignee or reviewer. Edit only accepted or committed repairs. JPEG/WebP up to 5 MiB each and 20 per repair. |
+
+Use `list_my_events` with `view=requested` or `view=assigned` to select either relationship explicitly. Without a view the member-first default remains. Check `linkRequired` before interpreting an empty list. Both repair lists support literal case-insensitive `query`, RFC3339 `updatedSince`, `hasMore` and `nextOffset`. Member lists support alias search via `query`.
+
+Use a compatible MCP Apps host for new intake, contact display and photos. The form collects the callback phone, optional QQ and contact preference on submission. Pass only `eventId` to `prepare_repair_input` to replace these on an owned open request. Widget-only tool inputs pass through the host. The host receives private contact data and signed image URLs in result metadata, outside model-facing text and structured content. Use a trusted host and keep request and result bodies out of logs. Configure existing Aliyun OSS credentials for photos. Allow up to 7 MiB MCP request bodies at the reverse proxy for a single encoded 5 MiB image.
+
+Read `get_event` for available actions, subscription options and the current version. For a review decision use the exact `get_repair_work` version reviewed. Include a new lowercase UUID per operation. For example, to submit two hours of work after confirmation, call `submit_repair_report` with the following arguments.
+
+```json
+{"eventId":42,"expectedVersion":7,"requestId":"18c0603a-563d-4f32-9317-27a5bbed3016","mode":"submit","content":"Replaced the charging jack and verified charging.","size":"m"}
+```
+
+Use `mode=revise` for a replacement report while committed. A return requires `reason` and preserves the assignee. On a conflict, refresh and review the new state. Retry an uncertain response with identical inputs and request ID. A replay returns current detail with `replayed=true`. A successful write confirms database persistence. GitHub, mail and NSQ delivery are best effort when configured. Public fields and report text may appear externally. Keep sensitive information out of them.
+
 ## Connected account identity
 
 OpenAI can discover [the profile tool](https://developers.openai.com/plugins/build/auth#implement-and-declare-your-profile-tool) through `_meta["openai/profile"] = true`. Call `get_profile` with `{}` under any MCP read grant. It returns one object in both structured content and JSON text. The tool takes no account selector and needs no additional scope or local account link.
@@ -107,16 +134,25 @@ Both delivery modes use the same repair journal, event names and optional filter
 | `repair.assigned` | A repair gains an assignee, including reassignment to a different member | `memberId`, `eventId` | `eventId`, `memberId` |
 | `repair.status_changed` | The existing status changes | `eventId`, `status` | `eventId`, `status` |
 
-An empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and member IDs as strings, preserving leading zeros. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
+The following feeds also accept optional numeric `eventId`. Their cursors are specific to the account, event and filters. Supply a null cursor to start. Empty filters on personal feeds follow the connected account. Admin review covers the full review queue.
+
+| Event | Requires | Additional filter and payload field |
+| --- | --- | --- |
+| `repair.request_updated` | Event read grant and requester link | `status` on assignment or status changes to owned tickets |
+| `repair.assignment_changed` | Active worker with `repairs:work` | `change` of `gained` or `lost` |
+| `repair.reviewed` | Active assignee with `repairs:work` | `outcome` of `returned` or `closed` |
+| `repair.review_ready` | Active admin with `repairs:review` | Ticket number only. New submission, revised report or each photo added or removed during review |
+
+For the original three events an empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and member IDs as strings, preserving leading zeros. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
 
 Use the occurrence's string `eventId` for deduplication within a subscription. Use the numeric `data.eventId` with `get_event` for current details. Delivery excludes descriptions, contact information, identity-provider IDs and private history.
 
 ### Enable ChatGPT webhooks
 
-1. Deploy Saturday with MCP enabled and migration 000011 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
+1. Deploy Saturday with MCP enabled and migration 000015 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
 2. Restart the API with the key present. Without the key the server keeps polling enabled and omits webhook methods and the ChatGPT event capability. A malformed key prevents startup. Changing or losing the key makes stored destinations unreadable. Stop subscriptions before a planned key replacement, then subscribe again.
 3. Allow direct outbound DNS and HTTPS on port 443. Saturday validates public destination addresses at connection time, preserves TLS hostname checks and rejects redirects. Forward `Authorization`, `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` through the inbound proxy. Avoid logging request bodies because subscribe requests contain secrets.
-4. Follow [OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events). Rescan the authenticated MCP server in a plugin available to your cloud workspace. Check that all three events appear alongside the tools. Use ChatGPT web or a desktop chat running in Work Cloud with event-triggered tasks enabled. A local repository installation alone does not establish a cloud subscription.
+4. Follow [OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events). Rescan the authenticated MCP server in a plugin available to your cloud workspace. Check that the expected events appear alongside the tools. Use ChatGPT web or a desktop chat running in Work Cloud with event-triggered tasks enabled. A local repository installation alone does not establish a cloud subscription.
 5. Ask ChatGPT to monitor the event and describe the desired response. Confirm that the host creates a task. Trigger a matching change in a test environment, verify delivery and stop monitoring in ChatGPT to test cancellation.
 
 Example requests

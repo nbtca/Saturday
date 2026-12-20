@@ -11,7 +11,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -115,6 +115,9 @@ func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subsc
 	if err != nil {
 		return nil, err
 	}
+	if err = bindFeed(ctx, &s.RepairFilter); err != nil {
+		return nil, err
+	}
 	event = s.Name
 	stage = "secret"
 	if len(p.Delivery.Secret) > len("whsec_")+base64.StdEncoding.EncodedLen(64) {
@@ -143,7 +146,7 @@ func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subsc
 	if err != nil {
 		return nil, feedUnavailable
 	}
-	pos, truncated := startPosition(p.Cursor, head)
+	pos, truncated := feedStart(s.RepairFilter, p.Cursor, head)
 	if p.MaxAgeMs != nil && pos < head && *p.MaxAgeMs < time.Now().UnixMilli() {
 		floor := time.UnixMilli(time.Now().UnixMilli() - *p.MaxAgeMs)
 		after, err := repo.RepairReplayFloor(ctx, pos, head, floor)
@@ -193,7 +196,7 @@ func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subsc
 	if err != nil {
 		return nil, feedUnavailable
 	}
-	return &subscribed{ResultType: "complete", ID: s.ID, RefreshBefore: s.ExpiresAt.UTC(), Cursor: strconv.FormatInt(s.Position, 10), Truncated: truncated && s.Position == pos}, nil
+	return &subscribed{ResultType: "complete", ID: s.ID, RefreshBefore: s.ExpiresAt.UTC(), Cursor: feedCursor(s.RepairFilter, s.Position), Truncated: truncated && s.Position == pos}, nil
 }
 
 func (h *Webhooks) unsubscribe(ctx context.Context, _ *mcp.ServerSession, p *subscriptionParams) (*unsubscribed, error) {

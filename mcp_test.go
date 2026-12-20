@@ -128,11 +128,11 @@ func TestMCPScopes(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&metadata))
 	require.Equal(t, f.origin, metadata.Resource)
-	require.ElementsMatch(t, []string{"events:read", "events:read:all", "members:read"}, metadata.Scopes)
+	require.ElementsMatch(t, []string{"events:read", "events:read:all", "members:read", "repairs:request", "repairs:work", "repairs:review", "repairs:contact", "repairs:photos"}, metadata.Scopes)
 	elevated := f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
 	list, err := elevated.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, list.Tools, 4)
+	require.Len(t, list.Tools, 5)
 	_, err = elevated.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
 	require.Error(t, err)
 	s := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "members:read"}))
@@ -144,7 +144,7 @@ func TestMCPScopes(t *testing.T) {
 	events := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "events:read"}))
 	tools, err = events.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 4)
+	require.Len(t, tools.Tools, 5)
 	_, err = events.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
 	require.Error(t, err)
 }
@@ -217,7 +217,7 @@ func TestMCPCIMD(t *testing.T) {
 		names = append(names, tool.Name)
 		require.True(t, tool.Annotations.ReadOnlyHint)
 	}
-	require.ElementsMatch(t, []string{"get_profile", "list_events", "list_my_events", "get_event", "list_members", "get_member"}, names)
+	require.ElementsMatch(t, []string{"get_profile", "get_my_access", "list_events", "list_my_events", "get_event", "list_members", "get_member"}, names)
 }
 
 func TestMCPProfile(t *testing.T) {
@@ -268,4 +268,40 @@ func TestMCPProfile(t *testing.T) {
 	require.Len(t, bob, 1)
 	require.NotEmpty(t, bob["id"])
 	require.NotEqual(t, id, bob["id"])
+}
+
+func TestMCPWorkflowDiscovery(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		scope string
+		extra []string
+	}{
+		{"", nil},
+		{"repairs:contact repairs:photos", nil},
+		{"repairs:request", []string{"prepare_repair_input", "create_repair", "update_repair_contact", "update_repair", "cancel_repair"}},
+		{"repairs:work", []string{"accept_repair", "release_repair", "submit_repair_report", "get_repair_work"}},
+		{"repairs:review", []string{"close_repair", "return_repair", "get_repair_work"}},
+		{"repairs:work repairs:contact repairs:photos repairs:review", []string{"get_repair_contact", "manage_repair_photos", "add_repair_photo", "remove_repair_photo", "accept_repair", "release_repair", "submit_repair_report", "get_repair_work", "close_repair", "return_repair"}},
+	} {
+		s := f.connect(t, f.token(t, "connected", jwt.MapClaims{"scope": "events:read " + tc.scope}))
+		list, err := s.ListTools(t.Context(), nil)
+		require.NoError(t, err)
+		var names []string
+		for _, tool := range list.Tools {
+			names = append(names, tool.Name)
+			switch tool.Name {
+			case "get_profile", "get_my_access", "list_events", "list_my_events", "get_event", "get_repair_contact", "prepare_repair_input", "manage_repair_photos", "get_repair_work":
+				require.True(t, tool.Annotations.ReadOnlyHint, tool.Name)
+			default:
+				require.False(t, tool.Annotations.ReadOnlyHint, tool.Name)
+				require.True(t, tool.Annotations.IdempotentHint, tool.Name)
+				require.Contains(t, tool.InputSchema.(object)["properties"], "requestId")
+			}
+			switch tool.Name {
+			case "create_repair", "update_repair_contact", "add_repair_photo", "remove_repair_photo":
+				require.Equal(t, []any{"app"}, tool.Meta["ui"].(object)["visibility"])
+			}
+		}
+		require.ElementsMatch(t, append([]string{"get_profile", "get_my_access", "list_events", "list_my_events", "get_event"}, tc.extra...), names, tc.scope)
+	}
 }

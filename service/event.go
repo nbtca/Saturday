@@ -1120,3 +1120,36 @@ func (service EventService) fillMetadataSheet(
 }
 
 var EventServiceApp = EventService{}
+
+// PublishRepair runs existing integrations only after a new command commits.
+// Keep the Logto lookup for mail separate from GitHub attribution (alias only).
+func PublishRepair(change repo.RepairChange, subject string) {
+	e, l := change.Event, change.Log
+	actor := l.Actor
+	if viper.GetString("github.token") != "" {
+		if err := syncEventActionToGithubIssue(&e, l, actor); err != nil {
+			util.Logger.Warn("repair saved but GitHub sync failed")
+		} else if l.Action == string(util.Create) {
+			if err := repo.LinkRepairIssue(e); err != nil {
+				util.Logger.Warn("could not link GitHub issue")
+			}
+		}
+	}
+	if actor.Role != "client" {
+		actor.Member.LogtoId = subject
+	}
+	if viper.GetString("mail.host") != "" {
+		go func() {
+			if err := EventServiceApp.SendActionNotifyViaMail(&e, l, actor); err != nil {
+				util.Logger.Warn("repair email failed")
+			}
+		}()
+	}
+	if viper.GetString("nsq.host") != "" {
+		go func() {
+			if err := EventServiceApp.SendActionNotifyViaNSQ(&e, l, actor); err != nil {
+				util.Logger.Warn("repair notification failed")
+			}
+		}()
+	}
+}

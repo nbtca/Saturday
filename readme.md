@@ -9,7 +9,7 @@ Related projects:
 
 ## MCP server
 
-See [read-only MCP access](docs/mcp.md) for Logto setup, the [NBTCA plugin for ChatGPT desktop and Codex](docs/mcp.md#install-the-nbtca-plugin), the repair list UI, [repair webhooks and polling](docs/mcp.md#subscribe-to-new-repairs) and the disposable PostgreSQL test.
+See [MCP access and repair workflows](docs/mcp.md) for Logto setup, the [NBTCA plugin for ChatGPT desktop and Codex](docs/mcp.md#install-the-nbtca-plugin), the repair list UI, [repair webhooks and polling](docs/mcp.md#subscribe-to-new-repairs) and the disposable PostgreSQL test.
 
 ## Configuration
 

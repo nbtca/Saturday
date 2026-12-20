@@ -1,0 +1,13 @@
+DROP TRIGGER review_photo ON event_photo;
+DROP TRIGGER review_report ON event_log;
+DROP FUNCTION record_review_ready();
+DROP TRIGGER record_personal_changes ON event;
+DROP FUNCTION record_personal_changes();
+DELETE FROM repair_subscription WHERE recipient<>'';
+DELETE FROM repair_journal WHERE name IN ('repair.request_updated','repair.assignment_changed','repair.reviewed','repair.review_ready');
+ALTER TABLE repair_subscription DROP COLUMN recipient;
+ALTER TABLE repair_journal DROP COLUMN recipient;
+DROP TABLE repair_feedback,repair_receipt;
+DROP TRIGGER bump_ticket_revision ON event;
+DROP FUNCTION bump_ticket_revision();
+ALTER TABLE event DROP COLUMN revision;

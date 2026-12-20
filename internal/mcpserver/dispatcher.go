@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"strconv"
+
 	"sync"
 	"time"
 
@@ -79,7 +79,7 @@ func (h *Webhooks) dispatch(ctx context.Context) (bool, error) {
 	}
 	event := occurrenceFor(rows[0])
 	// Only prior, acknowledged occurrences are safe to persist before this POST.
-	event.Cursor = strconv.FormatInt(s.Position, 10)
+	event.Cursor = feedCursor(s.RepairFilter, s.Position)
 	body, err := json.Marshal(event)
 	if err != nil {
 		return false, err

@@ -31,6 +31,7 @@ SQL
 TEST_DB_DATASOURCE="$MCP_TEST_DB" go test -count=1 -timeout=60s ./repo -run '^Test(EventIdentityAndVisibility|CreateEventPhotosChecksCapacityUnderLock)$'
 
 # Exercise both directions against populated tables before discarding the database.
+run_sql < migrations/000015_mcp_repairs.down.sql
 run_sql < migrations/000014_event_identity.down.sql
 for migration in migrations/000013_repair_users.down.sql migrations/000012_users.down.sql \
   migrations/000011_repair_webhooks.down.sql migrations/000011_repair_webhooks.up.sql \

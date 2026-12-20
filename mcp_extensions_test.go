@@ -54,7 +54,7 @@ func TestMCPExtensions(t *testing.T) {
 	require.NoError(t, err)
 	for _, tool := range tools.Tools {
 		require.Contains(t, tool.Meta, "securitySchemes")
-		if tool.Name == "get_event" || tool.Name == "get_profile" {
+		if tool.Name == "get_my_access" || tool.Name == "get_event" || tool.Name == "get_profile" {
 			require.NotContains(t, tool.Meta, "ui")
 			continue
 		}
@@ -149,8 +149,8 @@ func TestMCPWebhookDiscovery(t *testing.T) {
 	require.NotContains(t, restricted["result"].(object)["capabilities"], "events")
 	list := f.extension(t, token, "events/list", "", object{}, 200)
 	types := list["result"].(object)["events"].([]any)
-	require.Len(t, types, 3)
-	for i, name := range []string{"repair.created", "repair.assigned", "repair.status_changed"} {
+	require.Len(t, types, 4)
+	for i, name := range []string{"repair.created", "repair.assigned", "repair.status_changed", "repair.request_updated"} {
 		desc := types[i].(object)
 		require.Equal(t, name, desc["name"])
 		require.ElementsMatch(t, []any{"webhook", "poll"}, desc["delivery"])
@@ -264,7 +264,14 @@ func testWebhookRequests(t *testing.T, db *sql.DB) {
 	require.Equal(t, "complete", result["resultType"])
 	again := f.extension(t, token, "events/subscribe", name, args, 200)
 	require.Equal(t, result["id"], again["result"].(object)["id"])
+	private := object{"name": "repair.request_updated", "arguments": object{}, "delivery": destination}
+	watch := f.extension(t, token, "events/subscribe", "repair.request_updated", private, 200)
+	require.Contains(t, watch, "result")
+	var bound bool
+	require.NoError(t, db.QueryRow("SELECT recipient<>'' FROM repair_subscription WHERE id=$1", watch["result"].(object)["id"]).Scan(&bound))
+	require.True(t, bound)
 	delete(destination, "secret")
+	f.extension(t, token, "events/unsubscribe", "repair.request_updated", private, 200)
 	out = f.extension(t, token, "events/unsubscribe", name, args, 200)
 	require.Contains(t, out, "result")
 	_, err = db.Exec("DELETE FROM repair_subscription WHERE id='fixture'")
