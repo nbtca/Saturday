@@ -26,9 +26,9 @@ func LatestRepairPosition(ctx context.Context) (int64, error) {
 
 func RepairOccurrences(ctx context.Context, f RepairFilter, after, through int64, limit int) ([]RepairOccurrence, error) {
 	var rows []RepairOccurrence
-	err := db.SelectContext(ctx, &rows, `SELECT position, name, event_id, member_id, status, occurred_at FROM repair_journal
- WHERE name=$1 AND position>$2 AND position<=$3
- AND ($4::bigint=0 OR event_id=$4) AND ($5::text='' OR member_id=$5) AND ($6::text='' OR status=$6)
+	err := db.SelectContext(ctx, &rows, `SELECT position, name, event_number AS event_id, member_id, status, occurred_at FROM repair_journal j
+ WHERE EXISTS (SELECT FROM event_view e WHERE e.id=j.event_id) AND name=$1 AND position>$2 AND position<=$3
+ AND ($4::bigint=0 OR event_number=$4) AND ($5::text='' OR member_id=$5) AND ($6::text='' OR status=$6)
  ORDER BY position LIMIT $7`, f.Name, after, through, f.EventID, f.MemberID, f.Status, limit)
 	return rows, err
 }

@@ -18,12 +18,43 @@ port=$(docker port "$db" 5432/tcp | cut -d: -f2)
 export MCP_TEST_DB="postgres://postgres:$password@127.0.0.1:$port/saturday_mcp_test?sslmode=disable"
 go test -count=1 -timeout=90s . -run '^TestMCP'
 go test -count=1 -timeout=60s ./internal/mcpserver
+# Explicit fixture IDs do not advance PostgreSQL identity sequences.
+run_sql() {
+  docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -U postgres -d saturday_mcp_test -1 -f - >/dev/null
+}
+run_sql <<'SQL'
+SELECT setval(pg_get_serial_sequence('event','number'), max(number)) FROM event;
+SELECT setval(pg_get_serial_sequence('event_log','event_log_id'), max(event_log_id)) FROM event_log;
+INSERT INTO event_photo(event_id,object_key,member_id,gmt_create)
+SELECT id,'migration-photo','1000000001',now() FROM event WHERE number=1;
+SQL
+TEST_DB_DATASOURCE="$MCP_TEST_DB" go test -count=1 -timeout=60s ./repo -run '^Test(EventIdentityAndVisibility|CreateEventPhotosChecksCapacityUnderLock)$'
+
 # Exercise both directions against populated tables before discarding the database.
+run_sql < migrations/000014_event_identity.down.sql
 for migration in migrations/000013_repair_users.down.sql migrations/000012_users.down.sql \
   migrations/000011_repair_webhooks.down.sql migrations/000011_repair_webhooks.up.sql \
   migrations/000012_users.up.sql migrations/000013_repair_users.up.sql; do
   docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -U postgres -d saturday_mcp_test -1 -f - < "$migration" >/dev/null
 done
+
+run_sql <<'SQL'
+-- Simulate a legacy log whose action insert was rolled back.
+INSERT INTO event_log(event_id,description,gmt_create) VALUES (1,'incomplete',now());
+SQL
+run_sql < migrations/000014_event_identity.up.sql
+run_sql <<'SQL'
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT FROM event e
+    JOIN event_log l ON l.event_id=e.id AND l.action='create'
+    JOIN event_log missing ON missing.event_id=e.id AND missing.description='incomplete' AND missing.action IS NULL
+    JOIN event_photo p ON p.event_id=e.id AND p.object_key='migration-photo'
+    JOIN repair_journal j ON j.event_id=e.id AND j.event_number=e.number
+    WHERE e.number=1 AND e.status='accepted'
+  ) THEN RAISE EXCEPTION 'event migration lost ticket history'; END IF;
+END $$;
+SQL
 
 # Exercise an upgrade and rollback separately from the fresh-install MCP suite.
 docker exec "$db" createdb -U postgres saturday_identity_test

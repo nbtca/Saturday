@@ -3,6 +3,8 @@ package repo
 import (
 	"database/sql"
 	"errors"
+	"regexp"
+	"strconv"
 
 	"github.com/nbtca/saturday/model"
 	"github.com/nbtca/saturday/util"
@@ -11,10 +13,10 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-var eventFields = []string{"event_id", "client_id", "model", "phone", "qq", "contact_preference",
-	"problem", "member_id", "closed_by", "status", "size", "gmt_create", "gmt_modified", "status", "github_issue_id", "github_issue_number"}
+var eventFields = []string{"id", "number", "client_id", "model", "phone", "qq", "contact_preference",
+	"problem", "member_id", "closed_by", "status", "size", "gmt_create", "gmt_modified", "github_issue_id", "github_issue_number"}
 
-var EventLogFields = []string{"event_log_id", "description", "gmt_create", "member_id", "action"}
+var EventLogFields = []string{"event_log_id", "description", "gmt_create", "member_id", "COALESCE(action::text,'') AS action"}
 
 func getEventStatement() squirrel.SelectBuilder {
 	prefixedMember := util.Prefixer("member", memberFields)
@@ -32,18 +34,13 @@ func getEventStatement() squirrel.SelectBuilder {
 }
 
 func getLogStatement() squirrel.SelectBuilder {
-	return sq.Select(EventLogFields...).From("event_log_view")
+	return sq.Select(EventLogFields...).From("event_log_view").OrderBy("event_log_id")
 }
 
 func getPhotoStatement() squirrel.SelectBuilder {
-	return sq.Select("photo_id", "event_id", "object_key", "member_id", "gmt_create").From("event_photo").OrderBy("photo_id")
+	return sq.Select("p.photo_id", "e.number AS event_id", "p.object_key", "p.member_id", "p.gmt_create").From("event_photo p").Join("event_view e ON e.id=p.event_id").OrderBy("photo_id")
 }
 
-/*
-when a struct contains sub struct, the struct's field has the db tag of "struct'dbTag.subStruct.dbTag"
-for example: the db tag here for event is event, the db tag for mode.Event has field "EventId" with db tag "event_id"
-therefore the JoinEvent.Event.EventId has db tag of event.event_id.
-*/
 type JoinEvent struct {
 	Event  model.Event      `db:"event"`
 	Member model.NullMember `db:"member"`
@@ -53,58 +50,61 @@ type JoinEvent struct {
 // TODO this need to be refactored...
 func (je JoinEvent) ToEvent() model.Event {
 	event := je.Event
+	event.EventId = event.Number
 	event.Member = je.Member.PublicMember()
 	event.ClosedByMember = je.Admin.PublicMember()
 	return event
 }
 
-func GetEventById(id int64) (model.Event, error) {
-	getEventSql, getEventArgs, _ := getEventStatement().Where(squirrel.Eq{"event_id": id}).ToSql()
-	getLogSql, getLogArgs, _ := getLogStatement().Where(squirrel.Eq{"event_id": id}).ToSql()
-	conn, err := db.Beginx()
+var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func eventKey(key string) (squirrel.Eq, error) {
+	if number, err := strconv.ParseInt(key, 10, 64); err == nil {
+		return squirrel.Eq{"number": number}, nil
+	}
+	if uuidPattern.MatchString(key) {
+		return squirrel.Eq{"id": key}, nil
+	}
+	return nil, errors.New("expected a ticket number or UUID")
+}
+
+func GetEventByKey(key string) (model.Event, error) {
+	condition, err := eventKey(key)
 	if err != nil {
 		return model.Event{}, err
 	}
-	defer conn.Rollback()
-	joinEvent := JoinEvent{}
-	if err := conn.Get(&joinEvent, getEventSql, getEventArgs...); err != nil {
-		return model.Event{}, err
-	}
+	return getEvent(condition)
+}
 
-	event := joinEvent.ToEvent()
-	if err = conn.Select(&event.Logs, getLogSql, getLogArgs...); err != nil {
-		return model.Event{}, err
-	}
-	if err = conn.Commit(); err != nil {
-		return model.Event{}, err
-	}
-	return event, nil
+func GetEventById(number int64) (model.Event, error) {
+	return getEvent(squirrel.Eq{"number": number})
 }
 
 func GetEventByIssueId(issueId int64) (model.Event, error) {
-	getEventSql, getEventArgs, _ := getEventStatement().Where(squirrel.Eq{"github_issue_id": issueId}).ToSql()
-	conn, err := db.Beginx()
+	event, err := getEvent(squirrel.Eq{"github_issue_id": issueId})
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.Event{}, nil
+	}
+	return event, err
+}
+
+func getEvent(condition squirrel.Eq) (model.Event, error) {
+	query, args, _ := getEventStatement().Where(condition).ToSql()
+	tx, err := db.Beginx()
 	if err != nil {
 		return model.Event{}, err
 	}
-	joinEvent := JoinEvent{}
-	if err := conn.Get(&joinEvent, getEventSql, getEventArgs...); err != nil {
-		if err == sql.ErrNoRows {
-			return model.Event{}, nil
-		}
-		conn.Rollback()
+	defer tx.Rollback()
+	var row JoinEvent
+	if err = tx.Get(&row, query, args...); err != nil {
 		return model.Event{}, err
 	}
-	getLogSql, getLogArgs, _ := getLogStatement().Where(squirrel.Eq{"event_id": joinEvent.Event.EventId}).ToSql()
-	defer conn.Rollback()
-	event := joinEvent.ToEvent()
-	if err = conn.Select(&event.Logs, getLogSql, getLogArgs...); err != nil {
+	event := row.ToEvent()
+	query, args, _ = getLogStatement().Where(squirrel.Eq{"event_id": event.ID}).ToSql()
+	if err = tx.Select(&event.Logs, query, args...); err != nil {
 		return model.Event{}, err
 	}
-	if err = conn.Commit(); err != nil {
-		return model.Event{}, err
-	}
-	return event, nil
+	return event, tx.Commit()
 }
 
 type EventFilter struct {
@@ -130,7 +130,7 @@ func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squi
 
 func getJoinEvents(f EventFilter, conditions ...squirrel.Eq) ([]JoinEvent, error) {
 	stat := filterEvents(getEventStatement(), f, conditions...)
-	getEventSql, getEventArgs, _ := stat.OrderBy("e.event_id " + f.Order).Offset(f.Offset).Limit(f.Limit).ToSql()
+	getEventSql, getEventArgs, _ := stat.OrderBy("e.number " + f.Order).Offset(f.Offset).Limit(f.Limit).ToSql()
 	joinEvent := []JoinEvent{}
 	err := db.Select(&joinEvent, getEventSql, getEventArgs...)
 	return joinEvent, err
@@ -193,16 +193,18 @@ func GetClosedEventsByTimeRange(f EventFilter, startTime, endTime string) ([]Joi
 }
 
 func UpdateEventSize(eventId int64, size string) error {
-	builder := sq.Update("event").
+	builder := sq.Update("event").Where("deleted_at IS NULL").
 		Set("size", size).
-		Where(squirrel.Eq{"event_id": eventId})
+		Where(squirrel.Eq{"number": eventId})
 	sql, args, _ := builder.ToSql()
 	_, err := db.Exec(sql, args...)
 	return err
 }
 
-func UpdateEvent(event *model.Event, eventLog *model.EventLog, actor model.Identity) error {
+func UpdateEvent(event *model.Event, eventLog *model.EventLog) error {
 	builder := sq.Update("event").
+		Set("status", event.Status).
+		Set("gmt_modified", squirrel.Expr("now()")).
 		Set("model", event.Model).
 		Set("phone", event.Phone).
 		Set("qq", event.QQ).
@@ -218,137 +220,100 @@ func UpdateEvent(event *model.Event, eventLog *model.EventLog, actor model.Ident
 		builder = builder.Set("github_issue_number", event.GithubIssueNumber.Int64)
 	}
 
-	sql, args, _ := builder.Where(squirrel.Eq{"event_id": event.EventId}).ToSql()
-	conn, err := db.Beginx()
+	query, args, err := builder.Where(squirrel.Eq{"id": event.ID, "deleted_at": nil, "status": eventLog.FromStatus}).Suffix("RETURNING gmt_modified").ToSql()
 	if err != nil {
 		return err
 	}
-	defer conn.Rollback()
-	if _, err = conn.Exec(sql, args...); err != nil {
+	tx, err := db.Beginx()
+	if err != nil {
 		return err
 	}
-	if _, err = SetEventStatus(event.EventId, event.Status, conn); err != nil {
+	defer tx.Rollback()
+	if err = tx.QueryRow(query, args...).Scan(&event.GmtModified); err != nil {
 		return err
 	}
-	if err = CreateEventLog(eventLog, actor, conn); err != nil {
+	if err = insertEventLog(tx, event, eventLog); err != nil {
 		return err
 	}
-	if err = conn.Commit(); err != nil {
-		return err
-	}
-	return nil
+	return tx.Commit()
 }
 
-func CreateEvent(event *model.Event) error {
-	event.GmtCreate = util.GetDate()
-	event.GmtModified = util.GetDate()
-	createEventSql, args, _ := sq.Insert("event").Columns(
-		"requester_id", "model", "phone", "qq",
-		"contact_preference", "problem", "assignee_id", "closer_id",
-		"gmt_create", "gmt_modified").Values(
-		squirrel.Expr("(SELECT user_id FROM client_profile WHERE client_id=?)", event.ClientId), event.Model, event.Phone, event.QQ,
-		event.ContactPreference, event.Problem, squirrel.Expr("member_uuid(?)", event.MemberId), squirrel.Expr("member_uuid(?)", event.ClosedBy),
-		event.GmtCreate, event.GmtModified).ToSql()
-	conn, err := db.Beginx()
+func CreateEvent(event *model.Event, log *model.EventLog) error {
+	tx, err := db.Beginx()
 	if err != nil {
 		return err
 	}
-	defer conn.Rollback()
-	var id int64
-	err = conn.QueryRow(createEventSql+"RETURNING event_id", args...).Scan(&id)
-	// res, err := conn.Exec(createEventSql, args...)
+	defer tx.Rollback()
+	err = tx.QueryRow(`INSERT INTO event(requester_id,model,phone,qq,contact_preference,problem,assignee_id,closer_id,status,gmt_create,gmt_modified)
+ VALUES((SELECT user_id FROM client_profile WHERE client_id=$1),$2,$3,$4,$5,$6,member_uuid($7),member_uuid($8),$9,now(),now()) RETURNING id,number,gmt_create,gmt_modified`,
+		event.ClientId, event.Model, event.Phone, event.QQ, event.ContactPreference, event.Problem, event.MemberId, event.ClosedBy, event.Status).
+		Scan(&event.ID, &event.Number, &event.GmtCreate, &event.GmtModified)
 	if err != nil {
 		return err
 	}
-	event.EventId = id
-	if err = conn.Commit(); err != nil {
+	event.EventId = event.Number
+	if err = insertEventLog(tx, event, log); err != nil {
 		return err
-
 	}
-	return nil
+	return tx.Commit()
 }
 
-func CreateEventLog(eventLog *model.EventLog, actor model.Identity, conn *sqlx.Tx) error {
-	// The old log field can be empty or numeric in either namespace.
-	// Use the authenticated actor, never guess from the string.
+func insertEventLog(tx *sqlx.Tx, event *model.Event, log *model.EventLog) error {
+	log.EventId = event.Number
+	// Use the authenticated identity. The legacy member_id can contain either namespace.
 	var member, client any
-	if actor.Role == "member" || actor.Role == "admin" {
-		member = squirrel.Expr("member_uuid(?)", actor.Id)
-	} else if actor.ClientId != 0 {
-		client = squirrel.Expr("(SELECT user_id FROM client_profile WHERE client_id=?)", actor.ClientId)
+	if log.Actor.Role == "member" || log.Actor.Role == "admin" {
+		member = log.Actor.Id
+	} else if log.Actor.ClientId != 0 {
+		client = log.Actor.ClientId
 	}
-	sql, args, _ := sq.Insert("event_log").Columns("event_id", "description", "member_id", "gmt_create", "actor_member_id", "actor_client_id").
-		Values(eventLog.EventId, eventLog.Description, eventLog.MemberId, util.GetDate(), member, client).ToSql()
-	var eventLogId int64
-	err := conn.QueryRow(sql+"RETURNING event_log_id", args...).Scan(&eventLogId)
+	return tx.QueryRow(`INSERT INTO event_log(event_id,action,description,member_id,gmt_create,from_status,to_status,actor_member_id,actor_client_id)
+ VALUES($1,$2,$3,$4,now(),NULLIF($5,'')::event_status_type,NULLIF($6,'')::event_status_type,
+ member_uuid($7),(SELECT user_id FROM client_profile WHERE client_id=$8)) RETURNING event_log_id,gmt_create`,
+		event.ID, log.Action, log.Description, log.MemberId, log.FromStatus, log.ToStatus, member, client).
+		Scan(&log.EventLogId, &log.GmtCreate)
+}
+
+// SetEventDeleted changes visibility without changing the repair lifecycle.
+func SetEventDeleted(key, adminID string, deleted bool) error {
+	condition, err := eventKey(key)
 	if err != nil {
 		return err
 	}
-	eventLog.EventLogId = eventLogId
-	err = SetEventAction(eventLogId, eventLog.Action, conn)
+	builder := sq.Update("event").Where(condition)
+	action := "restore"
+	if deleted {
+		action = "delete"
+		builder = builder.Set("deleted_at", squirrel.Expr("now()")).Where("deleted_at IS NULL")
+	} else {
+		builder = builder.Set("deleted_at", nil).Where("deleted_at IS NOT NULL")
+	}
+	query, args, err := builder.Suffix("RETURNING id,number,coalesce(status::text,'')").ToSql()
 	if err != nil {
 		return err
 	}
-	return nil
-}
-
-func ExistEventAction(action string) (bool, error) {
-	var count int
-	sql, args, _ := sq.Select("count(*) as count").From("event_action").Where(squirrel.Eq{"action": action}).ToSql()
-	err := db.Get(&count, sql, args...)
+	tx, err := db.Beginx()
 	if err != nil {
-		return false, err
+		return err
 	}
-	if count == 0 {
-		return false, nil
+	defer tx.Rollback()
+	var event model.Event
+	if err = tx.QueryRow(query, args...).Scan(&event.ID, &event.Number, &event.Status); err != nil {
+		return err
 	}
-	return true, nil
-}
-
-func SetEventAction(eventLogId int64, action string, conn *sqlx.Tx) error {
-	sql := `INSERT INTO event_event_action_relation VALUES (?,(
-		SELECT event_action_id FROM event_action WHERE action=?))
-		ON DUPLICATE KEY UPDATE event_action_id=(
-		SELECT event_action_id FROM event_action WHERE action= ? )`
-	if db.DriverName() == "pqHooked" || db.DriverName() == "postgres" {
-		sql = `INSERT INTO event_event_action_relation VALUES ($1,(
-		SELECT event_action_id FROM event_action WHERE action=$2))
-		ON CONFLICT (event_log_id) DO UPDATE SET event_action_id=(
-		SELECT event_action_id FROM event_action WHERE action=$3 )`
+	log := model.EventLog{
+		Action: action, Actor: model.Identity{Role: "admin", Id: adminID},
+		FromStatus: event.Status, ToStatus: event.Status,
 	}
-	_, err := conn.Exec(db.Rebind(sql), eventLogId, action, action)
-	return err
-}
-
-func ExistEventStatus(status string) (bool, error) {
-	var count int
-	err := db.Get(&count, "SELECT count(*) as count FROM event_status where status = ?", status)
-	if err != nil {
-		return false, err
+	if err = insertEventLog(tx, &event, &log); err != nil {
+		return err
 	}
-	if count == 0 {
-		return false, nil
-	}
-	return true, nil
-}
-
-func SetEventStatus(eventId int64, status string, conn *sqlx.Tx) (sql.Result, error) {
-	sql := `INSERT INTO event_event_status_relation (event_id, event_status_id)
-	VALUES (?, (Select event_status_id from event_status where status = ?))
-	ON DUPLICATE KEY UPDATE event_status_id=(SELECT event_status_id FROM event_status WHERE status=?)`
-
-	if db.DriverName() == "pqHooked" || db.DriverName() == "postgres" {
-		sql = `INSERT INTO event_event_status_relation (event_id, event_status_id)
-		VALUES ($1, (Select event_status_id from event_status where status = $2))
-		ON CONFLICT (event_id) DO UPDATE SET event_status_id=(SELECT event_status_id FROM event_status WHERE status=$3)`
-	}
-
-	return conn.Exec(db.Rebind(sql), eventId, status, status)
+	return tx.Commit()
 }
 
 func GetEventClientId(eventId int64) (int64, error) {
 	var clientId int64
-	sql, args, _ := sq.Select("client_id").From("event_view").Where(squirrel.Eq{"event_id": eventId}).ToSql()
+	sql, args, _ := sq.Select("client_id").From("event_view").Where(squirrel.Eq{"number": eventId}).ToSql()
 	err := db.Get(&clientId, sql, args...)
 	if err != nil {
 		return 0, err
@@ -357,7 +322,7 @@ func GetEventClientId(eventId int64) (int64, error) {
 }
 
 func GetEventPhotos(eventId int64) ([]model.EventPhoto, error) {
-	sql, args, _ := getPhotoStatement().Where(squirrel.Eq{"event_id": eventId}).ToSql()
+	sql, args, _ := getPhotoStatement().Where(squirrel.Eq{"number": eventId}).ToSql()
 	photos := []model.EventPhoto{}
 	err := db.Select(&photos, sql, args...)
 	return photos, err
@@ -369,14 +334,15 @@ func CreateEventPhotos(eventId int64, photos []model.EventPhoto, check func(stat
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("SELECT 1 FROM event WHERE event_id = $1 FOR UPDATE", eventId); err != nil {
+	if _, err := tx.Exec("SELECT 1 FROM event WHERE number = $1 AND deleted_at IS NULL FOR UPDATE", eventId); err != nil {
 		return err
 	}
 	var current struct {
+		ID     string `db:"id"`
 		Status string `db:"status"`
 		Count  int    `db:"count"`
 	}
-	if err := tx.Get(&current, "SELECT status, (SELECT count(*) FROM event_photo WHERE event_id = $1) AS count FROM event_view WHERE event_id = $1", eventId); err != nil {
+	if err := tx.Get(&current, "SELECT id,status, (SELECT count(*) FROM event_photo WHERE event_id = e.id) AS count FROM event_view e WHERE number = $1", eventId); err != nil {
 		return err
 	}
 	if err := check(current.Status, current.Count); err != nil {
@@ -384,7 +350,7 @@ func CreateEventPhotos(eventId int64, photos []model.EventPhoto, check func(stat
 	}
 	insert := sq.Insert("event_photo").Columns("event_id", "object_key", "member_id", "gmt_create", "uploader_id")
 	for _, p := range photos {
-		insert = insert.Values(eventId, p.ObjectKey, p.MemberId, p.GmtCreate, squirrel.Expr("member_uuid(?)", p.MemberId))
+		insert = insert.Values(current.ID, p.ObjectKey, p.MemberId, p.GmtCreate, squirrel.Expr("member_uuid(?)", p.MemberId))
 	}
 	sql, args, err := insert.ToSql()
 	if err != nil {
@@ -404,18 +370,18 @@ func DeleteEventPhoto(eventId, photoId int64, check func(status string) error) (
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("SELECT 1 FROM event WHERE event_id = $1 FOR UPDATE", eventId); err != nil {
+	if _, err := tx.Exec("SELECT 1 FROM event WHERE number = $1 AND deleted_at IS NULL FOR UPDATE", eventId); err != nil {
 		return "", err
 	}
 	var status string
-	if err := tx.Get(&status, "SELECT status FROM event_view WHERE event_id = $1", eventId); err != nil {
+	if err := tx.Get(&status, "SELECT status FROM event_view WHERE number = $1", eventId); err != nil {
 		return "", err
 	}
 	if err := check(status); err != nil {
 		return "", err
 	}
 	var key string
-	err = tx.Get(&key, "DELETE FROM event_photo WHERE photo_id = $1 AND event_id = $2 RETURNING object_key", photoId, eventId)
+	err = tx.Get(&key, "DELETE FROM event_photo WHERE photo_id = $1 AND event_id = (SELECT id FROM event_view WHERE number=$2) RETURNING object_key", photoId, eventId)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrPhotoNotFound
 	}

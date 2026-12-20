@@ -104,7 +104,7 @@ func testRepairFeed(t *testing.T, f *fixture, db *sql.DB) {
 	}
 	start := poll(nil, object{})
 	require.Empty(t, start["events"])
-	insert := `INSERT INTO event(event_id,requester_id,model,problem,phone,gmt_create,gmt_modified)
+	insert := `INSERT INTO event(number,requester_id,model,problem,phone,gmt_create,gmt_modified)
  VALUES ($1,(SELECT user_id FROM client_profile WHERE client_id=1),'Laptop','Private','5551234',now(),now())`
 	tx, err := db.Begin()
 	require.NoError(t, err)
@@ -128,7 +128,7 @@ func testRepairFeed(t *testing.T, f *fixture, db *sql.DB) {
 	require.Equal(t, "6", second["events"].([]any)[0].(object)["eventId"])
 	require.Empty(t, poll(second["cursor"], object{})["events"])
 	require.True(t, poll("expired", object{})["truncated"].(bool))
-	_, err = db.Exec("UPDATE repair_created SET occurred_at = now() - interval '1 day'")
+	_, err = db.Exec("UPDATE repair_journal SET occurred_at = now() - interval '1 day' WHERE name='repair.created'")
 	require.NoError(t, err)
 	expired := poll(start["cursor"], object{"maxAgeMs": 1000})
 	require.Empty(t, expired["events"])
@@ -186,13 +186,12 @@ func testRepairTransitions(t *testing.T, f *fixture, db *sql.DB) {
 	const status = "repair.status_changed"
 	start := poll(assigned, nil, object{})["cursor"]
 	_, err := db.Exec(`
- INSERT INTO event_event_status_relation(event_id,event_status_id) VALUES(8,1);
- UPDATE event SET assignee_id=member_uuid('1000000001') WHERE event_id=8;
- UPDATE event SET assignee_id=member_uuid('1000000001') WHERE event_id=8;
- UPDATE event SET assignee_id=member_uuid('1000000002') WHERE event_id=8;
- UPDATE event SET assignee_id=member_uuid('') WHERE event_id=8;
- UPDATE event_event_status_relation SET event_status_id=2 WHERE event_id=8;
- UPDATE event_event_status_relation SET event_status_id=2 WHERE event_id=8;`)
+ UPDATE event SET assignee_id=member_uuid('1000000001') WHERE number=8;
+ UPDATE event SET assignee_id=member_uuid('1000000001') WHERE number=8;
+ UPDATE event SET assignee_id=member_uuid('1000000002') WHERE number=8;
+ UPDATE event SET assignee_id=member_uuid('') WHERE number=8;
+ UPDATE event SET status='accepted' WHERE number=8;
+ UPDATE event SET status='accepted' WHERE number=8;`)
 	require.NoError(t, err)
 	all := poll(assigned, start, object{})["events"].([]any)
 	require.Len(t, all, 2)

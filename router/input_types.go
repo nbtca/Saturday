@@ -14,7 +14,7 @@ type MemberPathInput struct {
 }
 
 type EventPathInput struct {
-	EventId int64 `path:"EventId" example:"123" doc:"Event ID"`
+	EventId string `path:"EventId" pattern:"^([0-9]+|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$" example:"123" doc:"Ticket number or event UUID"`
 }
 
 type ClientPathInput struct {
