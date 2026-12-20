@@ -31,10 +31,10 @@ func TestMCPPostgres(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	_, err = db.Exec(`
- INSERT INTO member(member_id,alias,logto_id,phone,gmt_create,gmt_modified) VALUES
- ('1000000001','Alex','alex','5551234',now(),now()),('1000000002','Kim','kim','',now(),now());
- INSERT INTO member_role_relation(member_id,role_id) VALUES ('1000000001',2),('1000000002',4);
- INSERT INTO client(client_id,logto_id,gmt_create,gmt_modified) VALUES (1,'alice',now(),now()),(2,'bob',now(),now());
+ INSERT INTO member_profile(student_id,alias,user_id,phone,gmt_create,gmt_modified) VALUES
+ ('1000000001','Alex',account_for('alex'),'5551234',now(),now()),('1000000002','Kim',account_for('kim'),'',now(),now());
+ INSERT INTO user_role(user_id,role_id) VALUES (account_for('alex'),2),(account_for('kim'),4);
+ INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('alice'),now(),now()),(account_for('bob'),now(),now());
  INSERT INTO event(event_id,client_id,model,problem,member_id,phone,gmt_create,gmt_modified) VALUES
  (1,1,'Laptop','Screen','1000000001','5551234',now(),now()),(2,2,'Tablet','Battery','','5551234',now(),now());
  INSERT INTO event_event_status_relation(event_id,event_status_id) VALUES (1,2),(2,1);
@@ -104,19 +104,17 @@ func TestMCPPostgres(t *testing.T) {
 		require.True(t, err != nil || result.IsError)
 	}
 	// Deactivation takes effect even with previously issued tokens.
-	_, err = db.Exec("UPDATE member_role_relation SET role_id = 0 WHERE member_id IN ('1000000001','1000000002')")
+	_, err = db.Exec("UPDATE user_role SET role_id = 0 WHERE user_id IN (SELECT id FROM users WHERE logto_id IN ('alex','kim'))")
 	require.NoError(t, err)
 	for _, session := range []*mcp.ClientSession{alex, kim} {
 		require.JSONEq(t, `{"events":[]}`, call(session, "list_my_events", args{}))
 		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
 	}
-	_, err = db.Exec("INSERT INTO client(client_id,logto_id,gmt_create,gmt_modified) VALUES (3,'bob',now(),now())")
-	require.NoError(t, err)
-	denied, err := bob.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_my_events", Arguments: args{}})
-	require.NoError(t, err)
-	require.True(t, denied.IsError)
+	// Duplicate links are rejected at write time.
+	_, err = db.Exec("INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('bob'),now(),now())")
+	require.Error(t, err)
 	var count int
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM client").Scan(&count))
-	require.Equal(t, 3, count)
+	require.Equal(t, 2, count)
 	testRepairFeed(t, f, db)
 }

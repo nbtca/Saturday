@@ -17,8 +17,8 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		return err
 	}
 	defer tx.Rollback()
-	// Older databases have no unique constraint on nonempty logto_id.
-	if _, err := tx.ExecContext(ctx, "LOCK TABLE member, member_role_relation IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+	// Serialize the profile check and pending-to-active transition.
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE member_profile, user_role IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return err
 	}
 	var rows []struct {
@@ -39,8 +39,8 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		role = "member"
 	}
 	if len(rows) == 0 {
-		_, err = tx.ExecContext(ctx, `INSERT INTO member (member_id, logto_id, name, section, alias,
-			password, created_by, gmt_create, gmt_modified) VALUES ($1,$2,$3,$4,$5,
+		_, err = tx.ExecContext(ctx, `INSERT INTO member_profile (student_id, user_id, name, section, alias,
+			password, created_by, gmt_create, gmt_modified) VALUES ($1,account_for($2),$3,$4,$5,
 			gen_random_uuid()::text,$6,now(),now())`, m.MemberId, m.LogtoId, m.Name, m.Section, m.Alias, m.CreatedBy)
 	} else {
 		r := rows[0]
@@ -51,9 +51,9 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		if r.Role == "member" {
 			role = r.Role
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE member SET logto_id=$2,
+		_, err = tx.ExecContext(ctx, `UPDATE member_profile SET
 			password=coalesce(nullif(password,''),gen_random_uuid()::text), gmt_modified=now()
-			WHERE member_id=$1 AND (logto_id IS DISTINCT FROM $2 OR coalesce(password,'')='')`, m.MemberId, m.LogtoId)
+			WHERE student_id=$1 AND coalesce(password,'')=''`, m.MemberId)
 	}
 	if err != nil {
 		return err
