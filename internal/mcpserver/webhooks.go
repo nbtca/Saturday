@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -96,11 +97,26 @@ func (p *subscriptionParams) subscription(ctx context.Context) (*repo.Subscripti
 	return &repo.Subscription{ID: "sub_" + digest(identity), OwnerID: owner.ID, EndpointHash: endpoint, RepairFilter: f, ExpiresAt: info.Expiration}, nil
 }
 
-func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subscriptionParams) (*subscribed, error) {
+func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subscriptionParams) (result *subscribed, err error) {
+	// Keep diagnostics independent of user data. Never log request bodies,
+	// arguments, URLs, signing material or raw database and transport errors.
+	start := time.Now()
+	stage, event := "validate", "unknown"
+	verification, status := "none", 0
+	defer func() {
+		outcome := "failed"
+		if err == nil && result != nil {
+			outcome = "saved"
+		}
+		log.Printf("MCP events/subscribe event=%s stage=%s outcome=%s verification=%s callback_http=%d elapsed_ms=%d",
+			event, stage, outcome, verification, status, time.Since(start).Milliseconds())
+	}()
 	s, err := p.subscription(ctx)
 	if err != nil {
 		return nil, err
 	}
+	event = s.Name
+	stage = "secret"
 	if len(p.Delivery.Secret) > len("whsec_")+base64.StdEncoding.EncodedLen(64) {
 		return nil, invalidSubscription
 	}
@@ -109,6 +125,7 @@ func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subsc
 	if !ok || err != nil || len(key) < 24 || len(key) > 64 || base64.StdEncoding.EncodeToString(key) != encoded {
 		return nil, invalidSubscription
 	}
+	stage = "ttl"
 	ttl := int64(time.Hour / time.Millisecond)
 	if p.TTL != nil {
 		if *p.TTL <= 0 {
@@ -121,6 +138,7 @@ func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subsc
 	if expiry := time.Now().Add(time.Duration(ttl) * time.Millisecond); expiry.Before(s.ExpiresAt) {
 		s.ExpiresAt = expiry
 	}
+	stage = "journal"
 	head, err := repo.LatestRepairPosition(ctx)
 	if err != nil {
 		return nil, feedUnavailable
@@ -139,28 +157,37 @@ func (h *Webhooks) subscribe(ctx context.Context, _ *mcp.ServerSession, p *subsc
 	}
 	s.Position = pos
 	d := destination{URL: p.Delivery.URL, Key: key}
+	stage = "verification_cache"
 	verified, err := repo.CallbackVerifiedAt(ctx, s.OwnerID, s.EndpointHash)
 	if err != nil {
 		return nil, feedUnavailable
 	}
+	verification = "cached"
 	if time.Since(verified) > 10*time.Minute {
+		stage, verification = "rate_limit", "none"
 		if !h.verification.Allow() {
 			return nil, &jsonrpc.Error{Code: -32025, Message: "callback verification rate exceeded"}
 		}
-		if reason := h.verifyCallback(ctx, d, s.ID); reason != "" {
-			data, _ := json.Marshal(map[string]string{"reason": reason})
+		stage = "verify"
+		status, verification = h.verifyCallback(ctx, d, s.ID)
+		if verification != "" {
+			data, _ := json.Marshal(map[string]string{"reason": verification})
 			return nil, &jsonrpc.Error{Code: -32015, Message: "callback verification failed", Data: data}
 		}
+		verification = "passed"
 		verified = time.Now()
 	}
+	stage = "expiry"
 	s.VerifiedAt = verified
 	if !s.ExpiresAt.After(time.Now()) {
 		return nil, invalidSubscription
 	}
+	stage = "persist"
 	err = repo.SaveSubscription(ctx, s, func(old []byte) ([]byte, error) {
 		return h.seal(s.ID, d, old)
 	})
 	if errors.Is(err, repo.ErrSubscriptionLimit) {
+		stage = "quota"
 		return nil, &jsonrpc.Error{Code: -32025, Message: "subscription limit reached"}
 	}
 	if err != nil {

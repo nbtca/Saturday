@@ -160,9 +160,8 @@ func (h *Webhooks) post(ctx context.Context, d destination, subscription, id str
 	return code, ""
 }
 
-func (h *Webhooks) verifyCallback(ctx context.Context, d destination, id string) string {
+func (h *Webhooks) verifyCallback(ctx context.Context, d destination, id string) (int, string) {
 	challenge := rand.Text()
 	body, _ := json.Marshal(map[string]string{"type": "verification", "challenge": challenge})
-	_, reason := h.post(ctx, d, id, "msg_verification_"+rand.Text(), body, challenge)
-	return reason
+	return h.post(ctx, d, id, "msg_verification_"+rand.Text(), body, challenge)
 }

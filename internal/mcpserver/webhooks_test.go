@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -137,6 +138,10 @@ func TestWebhookLifecycle(t *testing.T) {
 	}
 	p := &subscriptionParams{eventParams: eventParams{Name: assigned, Arguments: map[string]json.RawMessage{"memberId": json.RawMessage(`"1000000001"`)}},
 		Delivery: delivery{Mode: "webhook", URL: "https://example.com/repairs", Secret: "whsec_" + base64.StdEncoding.EncodeToString(key)}}
+	var diagnostics bytes.Buffer
+	original := log.Writer()
+	log.SetOutput(&diagnostics)
+	defer log.SetOutput(original)
 	bad := *p
 	bad.Delivery.Secret = "whsec_YWJj"
 	_, err = h.subscribe(ctx, nil, &bad)
@@ -153,6 +158,13 @@ func TestWebhookLifecycle(t *testing.T) {
 	}
 	first, err := h.subscribe(ctx, nil, p)
 	require.NoError(t, err)
+	log.SetOutput(original)
+	require.Contains(t, diagnostics.String(), "stage=secret outcome=failed")
+	require.Contains(t, diagnostics.String(), "stage=verify outcome=failed verification=challenge_failed callback_http=200")
+	require.Contains(t, diagnostics.String(), "stage=persist outcome=saved verification=passed")
+	require.NotContains(t, diagnostics.String(), "example.com")
+	require.NotContains(t, diagnostics.String(), "whsec_")
+	require.NotContains(t, diagnostics.String(), p.Delivery.Secret)
 	m := receive(key)
 	require.Equal(t, first.ID, m.header.Get("X-MCP-Subscription-Id"))
 	require.Contains(t, string(m.body), `"type":"verification"`)
