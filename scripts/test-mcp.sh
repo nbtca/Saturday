@@ -15,5 +15,10 @@ for i in $(seq 1 60); do
   sleep 1
 done
 port=$(docker port "$db" 5432/tcp | cut -d: -f2)
-MCP_TEST_DB="postgres://postgres:$password@127.0.0.1:$port/saturday_mcp_test?sslmode=disable" \
-  go test -count=1 -timeout=90s . -run '^TestMCP'
+export MCP_TEST_DB="postgres://postgres:$password@127.0.0.1:$port/saturday_mcp_test?sslmode=disable"
+go test -count=1 -timeout=90s . -run '^TestMCP'
+go test -count=1 -timeout=60s ./internal/mcpserver
+# Exercise both directions against populated tables before discarding the database.
+for migration in migrations/000011_repair_webhooks.down.sql migrations/000011_repair_webhooks.up.sql; do
+  docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -U postgres -d saturday_mcp_test -1 -f - < "$migration" >/dev/null
+done

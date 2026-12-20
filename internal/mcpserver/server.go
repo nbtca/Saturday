@@ -30,7 +30,7 @@ func validOrigin(raw string) bool {
 		(u.Scheme == "https" || (u.Scheme == "http" && slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())))
 }
 
-func Mount(r chi.Router, origin, logto string) error {
+func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 	origin = strings.TrimSuffix(origin, "/")
 	logto = strings.TrimSuffix(logto, "/")
 	if !validOrigin(origin) || !validOrigin(logto) {
@@ -52,18 +52,26 @@ func Mount(r chi.Router, origin, logto string) error {
 			caps.AddExtension("io.modelcontextprotocol/events", nil)
 		}
 		s := mcp.NewServer(&mcp.Implementation{
-			Name: "saturday", Version: "1.1.0",
+			Name: "saturday", Version: "1.2.0",
 			Icons: []mcp.Icon{{Source: iconURI, MIMEType: "image/png", Sizes: []string{"64x64"}}},
 		}, &mcp.ServerOptions{Capabilities: caps})
 		registerProfile(s)
 		if p.events {
 			registerEvents(s)
 			registerApp(s, origin)
-			if err := mcp.AddReceivingCustomMethod(s, "events/list", listTypes); err != nil {
+			if err := mcp.AddReceivingCustomMethod(s, "events/list", hooks.listTypes); err != nil {
 				return err
 			}
 			if err := mcp.AddReceivingCustomMethod(s, "events/poll", poll); err != nil {
 				return err
+			}
+			if hooks != nil {
+				if err := mcp.AddReceivingCustomMethod(s, "events/subscribe", hooks.subscribe); err != nil {
+					return err
+				}
+				if err := mcp.AddReceivingCustomMethod(s, "events/unsubscribe", hooks.unsubscribe); err != nil {
+					return err
+				}
 			}
 		}
 		if p.members {
@@ -80,15 +88,13 @@ func Mount(r chi.Router, origin, logto string) error {
 		ResourceMetadataURL: origin + metadataPath,
 	})
 	protected := requireToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if grants(auth.TokenInfoFromContext(r.Context()).Scopes) == (permissions{}) {
+		p := grants(auth.TokenInfoFromContext(r.Context()).Scopes)
+		if p == (permissions{}) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", `+challenge)
 			http.Error(w, "missing MCP read scope", http.StatusForbidden)
 			return
 		}
-		if r.Header.Get("Mcp-Method") == "events/poll" && !checkPollHeader(w, r) {
-			return
-		}
-		transport.ServeHTTP(w, r)
+		serveEvents(w, r, transport, p.events && hooks != nil)
 	}))
 	r.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		if origins := r.Header.Values("Origin"); len(origins) > 0 && (len(origins) != 1 || origins[0] != origin) {

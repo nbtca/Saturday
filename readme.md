@@ -9,13 +9,14 @@ Related projects:
 
 ## MCP server
 
-See [read-only MCP access](docs/mcp.md) for Logto setup, the [NBTCA plugin for ChatGPT desktop and Codex](docs/mcp.md#install-the-nbtca-plugin), the repair list UI, new repair events and the disposable PostgreSQL test.
+See [read-only MCP access](docs/mcp.md) for Logto setup, the [NBTCA plugin for ChatGPT desktop and Codex](docs/mcp.md#install-the-nbtca-plugin), the repair list UI, [repair webhooks and polling](docs/mcp.md#subscribe-to-new-repairs) and the disposable PostgreSQL test.
 
 ## Configuration
 
 | Key                        | Description                   |
 | -------------------------- | ----------------------------- |
 | `MCP_ENABLED` | Enable authenticated MCP tools and discovery (default false) |
+| `MCP_WEBHOOK_KEY` | Optional shared base64-encoded 32-byte encryption key for [ChatGPT event subscriptions](docs/mcp.md#enable-chatgpt-webhooks). Omit for polling only |
 | `MCP_ORIGIN` | External origin such as `https://api.nbtca.space`, required when MCP is enabled |
 | `DB_DATASOURCE`            | PostgreSQL connection string  |
 | `ALIYUN_ACCESS_KEY_ID`     | Aliyun access key ID          |

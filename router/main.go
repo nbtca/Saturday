@@ -23,7 +23,9 @@ type PingResponse struct {
 
 const maxRequestBytes = 25 << 20
 
-func SetupRouter() *chi.Mux {
+func SetupRouter() *chi.Mux { return SetupRouterWithWebhooks(nil) }
+
+func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	// Create Chi router
 	router := chi.NewRouter()
 
@@ -66,7 +68,7 @@ func SetupRouter() *chi.Mux {
 	}))
 
 	if viper.GetBool("mcp.enabled") {
-		if err := mcpserver.Mount(router, viper.GetString("mcp.origin"), viper.GetString("logto.endpoint")); err != nil {
+		if err := mcpserver.Mount(router, viper.GetString("mcp.origin"), viper.GetString("logto.endpoint"), hooks); err != nil {
 			panic(err)
 		}
 	}

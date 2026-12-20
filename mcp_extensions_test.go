@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nbtca/saturday/internal/mcpserver"
 	"github.com/stretchr/testify/require"
 )
 
@@ -130,4 +133,116 @@ func testRepairFeed(t *testing.T, f *fixture, db *sql.DB) {
 	expired := poll(start["cursor"], object{"maxAgeMs": 1000})
 	require.Empty(t, expired["events"])
 	require.Equal(t, true, expired["truncated"])
+}
+
+func TestMCPWebhookDiscovery(t *testing.T) {
+	hooks, err := mcpserver.NewWebhooks(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	require.NoError(t, err)
+	f := newFixtureWithHooks(t, hooks)
+	token := f.token(t, "alice", jwt.MapClaims{"scope": "events:read"})
+	discover := f.extension(t, token, "server/discover", "", object{}, 200)
+	caps := discover["result"].(object)["capabilities"].(object)
+	require.Contains(t, caps, "events")
+	require.Contains(t, caps["extensions"], "io.modelcontextprotocol/events")
+	members := f.token(t, "bob", jwt.MapClaims{"scope": "members:read"})
+	restricted := f.extension(t, members, "server/discover", "", object{}, 200)
+	require.NotContains(t, restricted["result"].(object)["capabilities"], "events")
+	list := f.extension(t, token, "events/list", "", object{}, 200)
+	types := list["result"].(object)["events"].([]any)
+	require.Len(t, types, 3)
+	for i, name := range []string{"repair.created", "repair.assigned", "repair.status_changed"} {
+		desc := types[i].(object)
+		require.Equal(t, name, desc["name"])
+		require.ElementsMatch(t, []any{"webhook", "poll"}, desc["delivery"])
+	}
+	args := object{"name": "repair.created", "delivery": object{"mode": "webhook", "url": "https://127.0.0.1/test", "secret": "whsec_bad"}}
+	f.extension(t, token, "events/subscribe", "repair.created", args, 400)
+	f.extension(t, members, "events/subscribe", "repair.created", args, 404)
+	f.extension(t, token, "events/unsubscribe", "repair.created", args, 400)
+	// Legacy ChatGPT clients send initialize without any MCP routing headers.
+	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+	req, err := http.NewRequest("POST", f.origin+"/mcp", bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer res.Body.Close()
+	var legacy object
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&legacy))
+	require.Contains(t, legacy, "result")
+	require.Contains(t, legacy["result"].(object)["capabilities"], "events")
+}
+
+func testRepairTransitions(t *testing.T, f *fixture, db *sql.DB) {
+	token := f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"})
+	poll := func(name string, cursor any, args object) object {
+		out := f.extension(t, token, "events/poll", name, object{"name": name, "cursor": cursor, "arguments": args}, 200)
+		require.Contains(t, out, "result")
+		return out["result"].(object)
+	}
+	const assigned = "repair.assigned"
+	const status = "repair.status_changed"
+	start := poll(assigned, nil, object{})["cursor"]
+	_, err := db.Exec(`
+ INSERT INTO event_event_status_relation(event_id,event_status_id) VALUES(8,1);
+ UPDATE event SET member_id='1000000001' WHERE event_id=8;
+ UPDATE event SET member_id='1000000001' WHERE event_id=8;
+ UPDATE event SET member_id='1000000002' WHERE event_id=8;
+ UPDATE event SET member_id='' WHERE event_id=8;
+ UPDATE event_event_status_relation SET event_status_id=2 WHERE event_id=8;
+ UPDATE event_event_status_relation SET event_status_id=2 WHERE event_id=8;`)
+	require.NoError(t, err)
+	all := poll(assigned, start, object{})["events"].([]any)
+	require.Len(t, all, 2)
+	require.NotEqual(t, all[0].(object)["eventId"], all[1].(object)["eventId"])
+	filtered := poll(assigned, start, object{"memberId": "1000000002"})["events"].([]any)
+	require.Len(t, filtered, 1)
+	require.Equal(t, object{"eventId": float64(8), "memberId": "1000000002"}, filtered[0].(object)["data"])
+	changes := poll(status, start, object{})["events"].([]any)
+	require.Len(t, changes, 1)
+	require.Equal(t, object{"eventId": float64(8), "status": "accepted"}, changes[0].(object)["data"])
+	require.Empty(t, poll(status, start, object{"eventId": 6})["events"])
+	require.Empty(t, poll(status, start, object{"status": "closed"})["events"])
+	require.Empty(t, poll("repair.created", start, object{})["events"])
+}
+
+func testWebhookRequests(t *testing.T, db *sql.DB) {
+	hooks, err := mcpserver.NewWebhooks(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	require.NoError(t, err)
+	f := newFixtureWithHooks(t, hooks)
+	token := f.token(t, "alice", jwt.MapClaims{"scope": "events:read"})
+	session := f.connect(t, token)
+	profile, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_profile", Arguments: object{}})
+	require.NoError(t, err)
+	owner := profile.StructuredContent.(object)["id"]
+	// Seed the same-owner verification cache without any external traffic.
+	// The local TLS receiver test exercises the actual challenge and signatures.
+	const endpoint = "https://receiver.invalid/callback"
+	sum := sha256.Sum256([]byte(endpoint))
+	_, err = db.Exec(`INSERT INTO repair_subscription
+ (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,member_id,status,position,expires_at)
+ VALUES ('fixture',$1,$2,now(),'','repair.created',0,'','',0,now()+interval '1 minute')`, owner, base64.RawURLEncoding.EncodeToString(sum[:]))
+	require.NoError(t, err)
+	const name = "repair.status_changed"
+	destination := object{"mode": "webhook", "url": endpoint, "secret": "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))}
+	args := object{"name": name, "arguments": object{"eventId": 8, "status": "closed"}, "delivery": destination, "ttlMs": 30000, "cursor": "0", "maxAgeMs": 60000}
+	out := f.extension(t, token, "events/subscribe", name, args, 200)
+	require.Contains(t, out, "result")
+	result := out["result"].(object)
+	require.NotEmpty(t, result["id"])
+	require.NotEmpty(t, result["refreshBefore"])
+	require.True(t, result["truncated"].(bool))
+	require.Equal(t, "complete", result["resultType"])
+	again := f.extension(t, token, "events/subscribe", name, args, 200)
+	require.Equal(t, result["id"], again["result"].(object)["id"])
+	delete(destination, "secret")
+	out = f.extension(t, token, "events/unsubscribe", name, args, 200)
+	require.Contains(t, out, "result")
+	_, err = db.Exec("DELETE FROM repair_subscription WHERE id='fixture'")
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM repair_subscription").Scan(&count))
+	require.Zero(t, count)
 }

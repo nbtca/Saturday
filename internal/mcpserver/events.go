@@ -1,12 +1,11 @@
 package mcpserver
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -14,7 +13,13 @@ import (
 	"github.com/nbtca/saturday/repo"
 )
 
-const created = "repair.created"
+const (
+	created       = "repair.created"
+	assigned      = "repair.assigned"
+	statusChanged = "repair.status_changed"
+)
+
+var statuses = []string{"open", "accepted", "committed", "closed", "cancelled"}
 
 type eventTypes struct {
 	mcp.ResultBase
@@ -22,35 +27,103 @@ type eventTypes struct {
 	Events     []map[string]any `json:"events"`
 }
 
-func listTypes(context.Context, *mcp.ServerSession, *mcp.ParamsBase) (*eventTypes, error) {
-	return &eventTypes{ResultType: "complete", Events: []map[string]any{{
-		"name":        created,
-		"description": "A new public repair request was created. Use get_event with its eventId.",
-		"delivery":    []string{"poll"},
-		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
-		"payloadSchema": map[string]any{
-			"type":                 "object",
-			"properties":           map[string]any{"eventId": map[string]string{"type": "integer"}},
-			"required":             []string{"eventId"},
-			"additionalProperties": false,
-		},
-	}}}, nil
+func (h *Webhooks) listTypes(context.Context, *mcp.ServerSession, *mcp.ParamsBase) (*eventTypes, error) {
+	delivery := []string{"poll"}
+	if h != nil {
+		delivery = append(delivery, "webhook")
+	}
+	out := &eventTypes{ResultType: "complete"}
+	for _, d := range []struct {
+		name, description, field string
+		schema                   any
+	}{
+		{created, "A public repair request was created. Use get_event with data.eventId.", "", nil},
+		{assigned, "A repair was assigned or reassigned. Filter by memberId for a specific assignee.", "memberId", map[string]any{"type": "string", "minLength": 1, "maxLength": 10}},
+		{statusChanged, "A repair changed status. Filter by eventId to follow one repair or status for a destination status.", "status", map[string]any{"type": "string", "enum": statuses}},
+	} {
+		id := map[string]any{"type": "integer", "minimum": 1}
+		input := map[string]any{}
+		payload := map[string]any{"eventId": id}
+		required := []string{"eventId"}
+		if d.field != "" {
+			input["eventId"] = id
+			input[d.field] = d.schema
+			payload[d.field] = d.schema
+			required = append(required, d.field)
+		}
+		out.Events = append(out.Events, map[string]any{
+			"name": d.name, "description": d.description, "delivery": delivery,
+			"inputSchema":   map[string]any{"type": "object", "properties": input, "additionalProperties": false},
+			"payloadSchema": map[string]any{"type": "object", "properties": payload, "required": required, "additionalProperties": false},
+		})
+	}
+	return out, nil
+}
+
+var invalidSubscription = &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid event subscription"}
+var feedUnavailable = &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "repair feed unavailable"}
+
+type eventParams struct {
+	mcp.ParamsBase
+	Name      string                     `json:"name"`
+	Arguments map[string]json.RawMessage `json:"arguments"`
+	Cursor    *string                    `json:"cursor"`
+	MaxAgeMs  *int64                     `json:"maxAgeMs"`
+}
+
+func (p eventParams) filter() (repo.RepairFilter, error) {
+	f := repo.RepairFilter{Name: p.Name}
+	if p.Name == "" || (p.MaxAgeMs != nil && *p.MaxAgeMs < 0) {
+		return f, invalidSubscription
+	}
+	if p.Name != created && p.Name != assigned && p.Name != statusChanged {
+		return f, &jsonrpc.Error{Code: -32023, Message: "unknown event"}
+	}
+	for key, value := range p.Arguments {
+		switch {
+		case key == "eventId" && p.Name != created:
+			if json.Unmarshal(value, &f.EventID) != nil || f.EventID <= 0 {
+				return f, invalidSubscription
+			}
+		case key == "memberId" && p.Name == assigned:
+			if json.Unmarshal(value, &f.MemberID) != nil || f.MemberID == "" || len(f.MemberID) > 10 || strings.TrimSpace(f.MemberID) != f.MemberID || strings.ContainsRune(f.MemberID, 0) {
+				return f, invalidSubscription
+			}
+		case key == "status" && p.Name == statusChanged:
+			if json.Unmarshal(value, &f.Status) != nil || !slices.Contains(statuses, f.Status) {
+				return f, invalidSubscription
+			}
+		default:
+			return f, invalidSubscription
+		}
+	}
+	return f, nil
 }
 
 type pollParams struct {
-	mcp.ParamsBase
+	eventParams
+	MaxEvents *int `json:"maxEvents"`
+}
+type occurrence struct {
+	ID        string         `json:"eventId"`
 	Name      string         `json:"name"`
-	Arguments map[string]any `json:"arguments"`
-	Cursor    *string        `json:"cursor"`
-	MaxEvents *int           `json:"maxEvents"`
-	MaxAgeMs  *int64         `json:"maxAgeMs"`
+	Timestamp time.Time      `json:"timestamp"`
+	Data      map[string]any `json:"data"`
+	Cursor    string         `json:"cursor,omitempty"`
 }
 
-type occurrence struct {
-	ID        string    `json:"eventId"`
-	Name      string    `json:"name"`
-	Timestamp time.Time `json:"timestamp"`
-	Data      eventID   `json:"data"`
+func occurrenceFor(row repo.RepairOccurrence) occurrence {
+	e := occurrence{ID: "evt_" + strconv.FormatInt(row.Position, 10), Name: row.Name,
+		Timestamp: row.OccurredAt.UTC(), Data: map[string]any{"eventId": row.EventID}}
+	switch row.Name {
+	case created:
+		e.ID = strconv.FormatInt(row.EventID, 10) // Existing polling clients deduplicate by this ID.
+	case assigned:
+		e.Data["memberId"] = row.MemberID
+	case statusChanged:
+		e.Data["status"] = row.Status
+	}
+	return e
 }
 
 type pollResult struct {
@@ -64,38 +137,30 @@ type pollResult struct {
 }
 
 func poll(ctx context.Context, _ *mcp.ServerSession, p *pollParams) (*pollResult, error) {
-	if p == nil || p.Name == "" || len(p.Arguments) > 0 ||
-		(p.MaxEvents != nil && *p.MaxEvents <= 0) || (p.MaxAgeMs != nil && *p.MaxAgeMs < 0) {
-		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid event subscription"}
+	if p == nil || p.MaxEvents != nil && *p.MaxEvents <= 0 {
+		return nil, invalidSubscription
 	}
-	if p.Name != created {
-		return nil, &jsonrpc.Error{Code: -32023, Message: "unknown event"}
+	f, err := p.filter()
+	if err != nil {
+		return nil, err
 	}
 	limit := 50
 	if p.MaxEvents != nil {
 		limit = min(limit, *p.MaxEvents)
 	}
-	unavailable := &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "repair feed unavailable"}
 	head, err := repo.LatestRepairPosition(ctx)
 	if err != nil {
-		return nil, unavailable
+		return nil, feedUnavailable
 	}
 	result := &pollResult{ResultType: "complete", Events: []occurrence{}, Cursor: strconv.FormatInt(head, 10), NextPollMs: 30000}
-	if p.Cursor == nil {
-		return result, nil
-	}
-	after, err := strconv.ParseInt(*p.Cursor, 10, 64)
-	if err != nil || after < 0 || after > head {
-		result.Truncated = true
-		return result, nil
-	}
+	after, truncated := startPosition(p.Cursor, head)
+	result.Truncated = truncated
 	if after == head {
 		return result, nil
 	}
-	// Bound the work of a single request, even when skipping expired entries.
-	rows, err := repo.RepairCreations(ctx, after, head, limit+1)
+	rows, err := repo.RepairOccurrences(ctx, f, after, head, limit+1)
 	if err != nil {
-		return nil, unavailable
+		return nil, feedUnavailable
 	}
 	if len(rows) > limit {
 		rows = rows[:limit]
@@ -108,41 +173,18 @@ func poll(ctx context.Context, _ *mcp.ServerSession, p *pollParams) (*pollResult
 			result.Truncated = true
 			continue
 		}
-		result.Events = append(result.Events, occurrence{
-			ID:        strconv.FormatInt(row.EventID, 10),
-			Name:      created,
-			Timestamp: row.OccurredAt.UTC(),
-			Data:      eventID{ID: row.EventID},
-		})
+		result.Events = append(result.Events, occurrenceFor(row))
 	}
 	return result, nil
 }
 
-// The Go SDK validates Mcp-Name only for core methods. Keep the original
-// request for SDK validation and dispatch after checking the extension header.
-func checkPollHeader(w http.ResponseWriter, r *http.Request) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
-	if err != nil {
-		http.Error(w, "unable to read event poll", http.StatusRequestEntityTooLarge)
-		return false
+func startPosition(cursor *string, head int64) (int64, bool) {
+	if cursor == nil {
+		return head, false
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	var request struct {
-		ID     json.RawMessage `json:"id"`
-		Params struct {
-			Name string `json:"name"`
-		} `json:"params"`
+	after, err := strconv.ParseInt(*cursor, 10, 64)
+	if err != nil || after < 0 || after > head {
+		return head, true
 	}
-	if json.Unmarshal(body, &request) != nil {
-		return true // SDK handles malformed requests.
-	}
-	names := r.Header.Values("Mcp-Name")
-	if len(names) == 1 && names[0] == request.Params.Name {
-		return true
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusBadRequest)
-	json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID,
-		"error": &jsonrpc.Error{Code: mcp.CodeHeaderMismatch, Message: "Mcp-Name must match the event name"}})
-	return false
+	return after, false
 }
