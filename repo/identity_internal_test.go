@@ -1,0 +1,124 @@
+package repo
+
+import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Masterminds/squirrel"
+	"github.com/jmoiron/sqlx"
+	"github.com/nbtca/saturday/model"
+	"github.com/stretchr/testify/require"
+)
+
+// Run only on the empty, disposable database created by scripts/test-mcp.sh.
+func TestIdentityMigration(t *testing.T) {
+	dsn := os.Getenv("IDENTITY_TEST_DB")
+	if dsn == "" {
+		t.Skip("run scripts/test-mcp.sh")
+	}
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1", u.Hostname())
+	require.Equal(t, "/saturday_identity_test", u.Path)
+	prev, prevSQ := db, sq
+	db = sqlx.MustConnect("postgres", dsn)
+	sq = squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
+	t.Cleanup(func() { db.Close(); db, sq = prev, prevSQ })
+	check := func(query string) {
+		t.Helper()
+		var ok bool
+		require.NoError(t, db.Get(&ok, "SELECT "+query))
+		require.True(t, ok, query)
+	}
+	check("to_regclass('public.member') IS NULL AND to_regclass('public.users') IS NULL")
+	migrate := func(pattern string) error {
+		t.Helper()
+		files, err := filepath.Glob("../migrations/" + pattern)
+		require.NoError(t, err)
+		require.NotEmpty(t, files)
+		for _, name := range files {
+			sql, err := os.ReadFile(name)
+			require.NoError(t, err)
+			if _, err = db.Exec(string(sql)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	require.NoError(t, migrate("00000*.up.sql"))
+	require.NoError(t, migrate("00001[01]*.up.sql"))
+	db.MustExec(`
+	INSERT INTO client(logto_id,gmt_create,gmt_modified) VALUES ('shared',now(),now()),('',now(),now()),('shared',now(),now());
+	INSERT INTO member(member_id,logto_id,created_by,gmt_create,gmt_modified) VALUES
+	 ('1000000001','shared','1000000001',now(),now()),('1000000002','','1000000001',now(),now());
+	INSERT INTO member_role_relation VALUES ('1000000001',2),('1000000002',0);
+	INSERT INTO event(client_id,member_id,closed_by,gmt_create,gmt_modified) VALUES (1,'1000000001','1000000002',now(),now()),(2,'','',now(),now());
+	INSERT INTO event_log(event_id,member_id,gmt_create) VALUES (1,'',now()),(1,'1000000001',now());
+	INSERT INTO event_event_action_relation VALUES (1,1),(2,2);
+	INSERT INTO event_photo(event_id,member_id,object_key,gmt_create) VALUES (1,'1000000001','photo',now());
+	INSERT INTO repair_invitation VALUES ('a','b','1000000002',now(),'shared','1000000001');`)
+	require.Error(t, migrate("000012*.up.sql"))
+	db.MustExec("DELETE FROM client WHERE client_id=3")
+	up := func() {
+		require.NoError(t, migrate("000012*.up.sql"))
+		require.NoError(t, migrate("000013*.up.sql"))
+	}
+	up()
+	check("count(*)=3 FROM users")
+	check("requester_id=assignee_id AND closer_id=member_uuid('1000000002') FROM event WHERE event_id=1")
+	check("assignee_id IS NULL AND closer_id IS NULL FROM event WHERE event_id=2")
+	check("actor_client_id=member_uuid('1000000001') FROM event_log WHERE event_log_id=1")
+	check("actor_member_id=member_uuid('1000000001') FROM event_log WHERE event_log_id=2")
+	check("uploader_id=member_uuid('1000000001') FROM event_photo")
+	check("accepted_user_id=member_uuid('1000000001') AND inviter_id=member_uuid('1000000002') FROM repair_invitation")
+	require.NoError(t, migrate("000013*.down.sql"))
+	require.NoError(t, migrate("000012*.down.sql"))
+	check("client_id=1 AND member_id='1000000001' AND closed_by='1000000002' FROM event WHERE event_id=1")
+	check("role='member_inactive' AND logto_id='' FROM member_view WHERE member_id='1000000002'")
+	up()
+
+	client := model.Client{LogtoId: "bind"}
+	require.NoError(t, CreateClient(&client))
+	retry := model.Client{LogtoId: client.LogtoId}
+	require.NoError(t, CreateClient(&retry))
+	require.Equal(t, client.ClientId, retry.ClientId)
+	m, err := GetMemberById("1000000002")
+	require.NoError(t, err)
+	m.LogtoId = client.LogtoId
+	require.NoError(t, UpdateMember(m))
+	check("closer_id=(SELECT id FROM users WHERE logto_id='bind') FROM event WHERE event_id=1")
+	memberID, clientID, err := FindAccountLinks("bind")
+	require.NoError(t, err)
+	require.Empty(t, memberID)
+	require.Equal(t, client.ClientId, clientID)
+	m.Role = "member"
+	require.NoError(t, UpdateMember(m))
+	memberID, clientID, err = FindAccountLinks("bind")
+	require.NoError(t, err)
+	require.Equal(t, m.MemberId, memberID)
+	require.Equal(t, client.ClientId, clientID)
+
+	newMember := model.Member{MemberId: "1000000003", CreatedBy: "1000000003", Role: "member", LogtoId: "new"}
+	require.NoError(t, CreateMember(&newMember))
+	check("creator_id=user_id FROM member_profile WHERE student_id='1000000003'")
+	event := model.Event{ClientId: clientID, Model: "Laptop"}
+	require.NoError(t, CreateEvent(&event))
+	event.Status = "open"
+	created := model.EventLog{EventId: event.EventId, Action: "create"}
+	require.NoError(t, UpdateEvent(&event, &created, model.Identity{Role: "client", ClientId: clientID}))
+	check("actor_client_id=(SELECT id FROM users WHERE logto_id='bind') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
+	event.Status = "accepted"
+	event.MemberId = memberID
+	log := model.EventLog{EventId: event.EventId, Action: "accept", MemberId: memberID}
+	require.NoError(t, UpdateEvent(&event, &log, model.Identity{Role: "member", Id: memberID}))
+	got, err := GetEventById(event.EventId)
+	require.NoError(t, err)
+	require.Equal(t, clientID, got.ClientId)
+	require.Equal(t, memberID, got.MemberId)
+	require.Len(t, got.Logs, 2)
+	// Legacy CHAR(10) log IDs retain their padding even for empty values.
+	require.ElementsMatch(t, []string{"          ", memberID}, []string{got.Logs[0].MemberId, got.Logs[1].MemberId})
+	check("actor_member_id=member_uuid('1000000002') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
+}

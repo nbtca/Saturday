@@ -23,10 +23,10 @@ func SendInvitation(ctx context.Context, email, token, actor string, send func()
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO repair_invitation(email,token_hash,invited_by,expires_at)
- VALUES ($1,$2,$3,now()+interval '72 hours') ON CONFLICT(email) DO UPDATE SET
+	_, err = tx.ExecContext(ctx, `INSERT INTO repair_invitation(email,token_hash,invited_by,inviter_id,expires_at)
+ VALUES ($1,$2,$3,(SELECT user_id FROM member_profile WHERE student_id::text=$3),now()+interval '72 hours') ON CONFLICT(email) DO UPDATE SET
  token_hash=excluded.token_hash, invited_by=excluded.invited_by, expires_at=excluded.expires_at,
- accepted_subject=NULL, accepted_member=NULL`, strings.ToLower(email), invitationHash(token), actor)
+ inviter_id=excluded.inviter_id, accepted_subject=NULL, accepted_member=NULL, accepted_user_id=NULL`, strings.ToLower(email), invitationHash(token), actor)
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,9 @@ func AcceptInvitation(ctx context.Context, token, email, subject, member string,
 	if err = provision(actor); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE repair_invitation SET accepted_subject=$1,accepted_member=$2 WHERE token_hash=$3`, subject, member, invitationHash(token))
+	_, err = tx.ExecContext(ctx, `UPDATE repair_invitation SET accepted_subject=$1,accepted_member=$2,
+ accepted_user_id=(SELECT p.user_id FROM member_profile p JOIN users u ON u.id=p.user_id
+ WHERE p.student_id::text=$2 AND u.logto_id=$1) WHERE token_hash=$3`, subject, member, invitationHash(token))
 	if err != nil {
 		return err
 	}

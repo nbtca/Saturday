@@ -19,7 +19,7 @@ func getMemberStatement() squirrel.SelectBuilder {
 
 func ExistMember(id string) (bool, error) {
 	var count int
-	sql, args, _ := sq.Select("count(*) as count").From("member").Where(squirrel.Eq{"member_id": id}).ToSql()
+	sql, args, _ := sq.Select("count(*) as count").From("member_view").Where(squirrel.Eq{"member_id": id}).ToSql()
 	err := db.Get(&count, sql, args...)
 	if err != nil {
 		return false, err
@@ -44,7 +44,7 @@ func GetMemberById(id string) (model.Member, error) {
 
 func GetMemberIdByLogtoId(logtoId string) (sql.NullString, error) {
 	var memberId sql.NullString
-	s, args, _ := sq.Select("member_id").From("member").Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
+	s, args, _ := sq.Select("member_id").From("member_view").Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
 	err := db.Get(&memberId, s, args...)
 	if err != nil {
 		return sql.NullString{}, err
@@ -87,17 +87,17 @@ func GetMembers(offset uint64, limit uint64) ([]model.Member, error) {
 func CreateMember(member *model.Member) error {
 	member.GmtCreate = util.GetDate()
 	member.GmtModified = util.GetDate()
-	sqlMember, argsMember, _ := sq.Insert("member").Columns(
-		"member_id", "logto_id", "alias", "name", "section", "profile", "avatar",
+	sqlMember, argsMember, _ := sq.Insert("member_profile").Columns(
+		"student_id", "user_id", "alias", "name", "section", "profile", "avatar",
 		"phone", "qq", "created_by", "gmt_create", "gmt_modified").Values(
-		member.MemberId, member.LogtoId, member.Alias, member.Name, member.Section,
+		member.MemberId, squirrel.Expr("account_for(?)", member.LogtoId), member.Alias, member.Name, member.Section,
 		member.Profile, member.Avatar, member.Phone, member.QQ, member.CreatedBy,
 		member.GmtCreate, member.GmtModified).ToSql()
 	conn, err := db.Beginx()
 	if err != nil {
 		return err
 	}
-	defer util.RollbackOnErr(err, conn)
+	defer conn.Rollback()
 	if _, err = conn.Exec(sqlMember, argsMember...); err != nil {
 		return err
 	}
@@ -111,8 +111,7 @@ func CreateMember(member *model.Member) error {
 }
 
 func UpdateMember(member model.Member) error {
-	sql, args, _ := sq.Update("member").
-		Set("logto_id", member.LogtoId).
+	sql, args, _ := sq.Update("member_profile").
 		Set("github_id", member.GithubId).
 		Set("alias", member.Alias).
 		Set("name", member.Name).
@@ -123,12 +122,15 @@ func UpdateMember(member model.Member) error {
 		Set("qq", member.QQ).
 		Set("avatar", member.Avatar).
 		Set("gmt_modified", util.GetDate()).
-		Where(squirrel.Eq{"member_id": member.MemberId}).ToSql()
+		Where(squirrel.Eq{"student_id": member.MemberId}).ToSql()
 	conn, err := db.Beginx()
 	if err != nil {
 		return err
 	}
-	defer util.RollbackOnErr(err, conn)
+	defer conn.Rollback()
+	if _, err = conn.Exec("SELECT bind_member($1, $2)", member.MemberId, member.LogtoId); err != nil {
+		return err
+	}
 	if _, err = conn.Exec(sql, args...); err != nil {
 		return err
 	}
@@ -148,10 +150,10 @@ func UpdateNotificationPreferences(memberId string, preferences model.Notificati
 		return err
 	}
 
-	sql, args, _ := sq.Update("member").
+	sql, args, _ := sq.Update("member_profile").
 		Set("notification_preferences", prefsJSON).
 		Set("gmt_modified", util.GetDate()).
-		Where(squirrel.Eq{"member_id": memberId}).ToSql()
+		Where(squirrel.Eq{"student_id": memberId}).ToSql()
 
 	if _, err = db.Exec(sql, args...); err != nil {
 		return err

@@ -20,12 +20,13 @@ func TestProvisionMemberRetryAndConflict(t *testing.T) {
 	t.Cleanup(func() { db.Close(); db = prev })
 	m := model.Member{MemberId: "9900000123", LogtoId: "provision-fixture", Name: "Test", Section: "Class"}
 	var count int
-	if err := db.Get(&count, "SELECT count(*) FROM member WHERE member_id IN ($1,$2) OR logto_id=$3", m.MemberId, "9900000124", m.LogtoId); err != nil || count != 0 {
+	if err := db.Get(&count, "SELECT count(*) FROM member_view WHERE member_id IN ($1,$2) OR logto_id=$3", m.MemberId, "9900000124", m.LogtoId); err != nil || count != 0 {
 		t.Fatalf("expected unused test IDs: count=%d err=%v", count, err)
 	}
 	t.Cleanup(func() {
-		db.MustExec("DELETE FROM member_role_relation WHERE member_id IN ($1,$2)", m.MemberId, "9900000124")
-		db.MustExec("DELETE FROM member WHERE member_id IN ($1,$2)", m.MemberId, "9900000124")
+		db.MustExec("DELETE FROM user_role WHERE user_id IN (SELECT id FROM users WHERE logto_id=$1)", m.LogtoId)
+		db.MustExec("DELETE FROM member_profile WHERE student_id=$1", m.MemberId)
+		db.MustExec("DELETE FROM users WHERE logto_id=$1 AND NOT EXISTS (SELECT FROM client_profile WHERE user_id=users.id)", m.LogtoId)
 	})
 	ctx := context.Background()
 	for _, active := range []bool{false, true, true} {

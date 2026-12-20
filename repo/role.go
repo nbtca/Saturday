@@ -18,14 +18,9 @@ func ExistRole(role string) (bool, error) {
 }
 
 func SetMemberRole(memberId string, role string, conn *sqlx.Tx) error {
-	sql := `INSERT INTO member_role_relation (member_id, role_id)
-	 		VALUES (?, (Select role_id from role where role = ?))
-			 ON DUPLICATE KEY UPDATE role_id=(Select role_id from role where role = ?)`
-	if db.DriverName() == "pqHooked" || db.DriverName() == "postgres" {
-		sql = `INSERT INTO member_role_relation (member_id, role_id)
-	 		VALUES ($1, (Select role_id from role where role = $2))
-			 ON CONFLICT (member_id) DO UPDATE SET role_id=(Select role_id from role where role = $3)`
-	}
-	_, err := conn.Exec(db.Rebind(sql), memberId, role, role)
+	_, err := conn.Exec(`INSERT INTO user_role (user_id, role_id)
+		VALUES ((SELECT user_id FROM member_profile WHERE student_id=$1),
+		        (SELECT role_id FROM role WHERE role=$2))
+		ON CONFLICT (user_id) DO UPDATE SET role_id=excluded.role_id`, memberId, role)
 	return err
 }

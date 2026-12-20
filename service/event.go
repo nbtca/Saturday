@@ -827,7 +827,7 @@ func (service EventService) Act(event *model.Event, identity model.Identity, act
 	log := handler.Handle()
 
 	// persist event
-	if err := repo.UpdateEvent(event, &log); err != nil {
+	if err := repo.UpdateEvent(event, &log, identity); err != nil {
 		return err
 	}
 	// append log
