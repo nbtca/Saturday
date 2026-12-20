@@ -17,3 +17,10 @@ done
 port=$(docker port "$db" 5432/tcp | cut -d: -f2)
 MCP_TEST_DB="postgres://postgres:$password@127.0.0.1:$port/saturday_mcp_test?sslmode=disable" \
   go test -count=1 -timeout=90s . -run '^TestMCP'
+
+# Exercise an upgrade and rollback separately from the fresh-install MCP suite.
+docker exec "$db" createdb -U postgres saturday_identity_test
+IDENTITY_TEST_DB="postgres://postgres:$password@127.0.0.1:$port/saturday_identity_test?sslmode=disable" \
+  go test -count=1 -timeout=90s ./repo -run '^TestIdentityMigration$'
+TEST_DB_DATASOURCE="postgres://postgres:$password@127.0.0.1:$port/saturday_identity_test?sslmode=disable" \
+  go test -count=1 -timeout=90s ./repo

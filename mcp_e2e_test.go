@@ -35,8 +35,8 @@ func TestMCPPostgres(t *testing.T) {
  ('1000000001','Alex',account_for('alex'),'5551234',now(),now()),('1000000002','Kim',account_for('kim'),'',now(),now());
  INSERT INTO user_role(user_id,role_id) VALUES (account_for('alex'),2),(account_for('kim'),4);
  INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('alice'),now(),now()),(account_for('bob'),now(),now());
- INSERT INTO event(event_id,client_id,model,problem,member_id,phone,gmt_create,gmt_modified) VALUES
- (1,1,'Laptop','Screen','1000000001','5551234',now(),now()),(2,2,'Tablet','Battery','','5551234',now(),now());
+ INSERT INTO event(event_id,requester_id,model,problem,assignee_id,phone,gmt_create,gmt_modified) VALUES
+ (1,account_for('alice'),'Laptop','Screen',member_uuid('1000000001'),'5551234',now(),now()),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now());
  INSERT INTO event_event_status_relation(event_id,event_status_id) VALUES (1,2),(2,1);
  INSERT INTO event_log(event_log_id,event_id,description,gmt_create) VALUES (1,1,'private notes',now());
  INSERT INTO event_event_action_relation(event_log_id,event_action_id) VALUES(1,1);`)

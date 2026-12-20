@@ -96,7 +96,7 @@ func GetEventByIssueId(issueId int64) (model.Event, error) {
 		return model.Event{}, err
 	}
 	getLogSql, getLogArgs, _ := getLogStatement().Where(squirrel.Eq{"event_id": joinEvent.Event.EventId}).ToSql()
-	defer util.RollbackOnErr(err, conn)
+	defer conn.Rollback()
 	event := joinEvent.ToEvent()
 	if err = conn.Select(&event.Logs, getLogSql, getLogArgs...); err != nil {
 		return model.Event{}, err
@@ -201,7 +201,7 @@ func UpdateEventSize(eventId int64, size string) error {
 	return err
 }
 
-func UpdateEvent(event *model.Event, eventLog *model.EventLog) error {
+func UpdateEvent(event *model.Event, eventLog *model.EventLog, actor model.Identity) error {
 	builder := sq.Update("event").
 		Set("model", event.Model).
 		Set("phone", event.Phone).
@@ -209,8 +209,8 @@ func UpdateEvent(event *model.Event, eventLog *model.EventLog) error {
 		Set("contact_preference", event.ContactPreference).
 		Set("problem", event.Problem).
 		Set("size", event.Size).
-		Set("member_id", event.MemberId).
-		Set("closed_by", event.ClosedBy)
+		Set("assignee_id", squirrel.Expr("member_uuid(?)", event.MemberId)).
+		Set("closer_id", squirrel.Expr("member_uuid(?)", event.ClosedBy))
 	if event.GithubIssueId.Valid {
 		builder = builder.Set("github_issue_id", event.GithubIssueId.Int64)
 	}
@@ -223,14 +223,14 @@ func UpdateEvent(event *model.Event, eventLog *model.EventLog) error {
 	if err != nil {
 		return err
 	}
-	defer util.RollbackOnErr(err, conn)
+	defer conn.Rollback()
 	if _, err = conn.Exec(sql, args...); err != nil {
 		return err
 	}
 	if _, err = SetEventStatus(event.EventId, event.Status, conn); err != nil {
 		return err
 	}
-	if err = CreateEventLog(eventLog, conn); err != nil {
+	if err = CreateEventLog(eventLog, actor, conn); err != nil {
 		return err
 	}
 	if err = conn.Commit(); err != nil {
@@ -243,17 +243,17 @@ func CreateEvent(event *model.Event) error {
 	event.GmtCreate = util.GetDate()
 	event.GmtModified = util.GetDate()
 	createEventSql, args, _ := sq.Insert("event").Columns(
-		"client_id", "model", "phone", "qq",
-		"contact_preference", "problem", "member_id", "closed_by",
+		"requester_id", "model", "phone", "qq",
+		"contact_preference", "problem", "assignee_id", "closer_id",
 		"gmt_create", "gmt_modified").Values(
-		event.ClientId, event.Model, event.Phone, event.QQ,
-		event.ContactPreference, event.Problem, event.MemberId, event.ClosedBy,
+		squirrel.Expr("(SELECT user_id FROM client_profile WHERE client_id=?)", event.ClientId), event.Model, event.Phone, event.QQ,
+		event.ContactPreference, event.Problem, squirrel.Expr("member_uuid(?)", event.MemberId), squirrel.Expr("member_uuid(?)", event.ClosedBy),
 		event.GmtCreate, event.GmtModified).ToSql()
 	conn, err := db.Beginx()
 	if err != nil {
 		return err
 	}
-	defer util.RollbackOnErr(err, conn)
+	defer conn.Rollback()
 	var id int64
 	err = conn.QueryRow(createEventSql+"RETURNING event_id", args...).Scan(&id)
 	// res, err := conn.Exec(createEventSql, args...)
@@ -268,11 +268,19 @@ func CreateEvent(event *model.Event) error {
 	return nil
 }
 
-func CreateEventLog(eventLog *model.EventLog, conn *sqlx.Tx) error {
-	sql, args, _ := sq.Insert("event_log").Columns("event_id", "description", "member_id", "gmt_create").
-		Values(eventLog.EventId, eventLog.Description, eventLog.MemberId, util.GetDate()).ToSql()
+func CreateEventLog(eventLog *model.EventLog, actor model.Identity, conn *sqlx.Tx) error {
+	// The old log field can be empty or numeric in either namespace.
+	// Use the authenticated actor, never guess from the string.
+	var member, client any
+	if actor.Role == "member" || actor.Role == "admin" {
+		member = squirrel.Expr("member_uuid(?)", actor.Id)
+	} else if actor.ClientId != 0 {
+		client = squirrel.Expr("(SELECT user_id FROM client_profile WHERE client_id=?)", actor.ClientId)
+	}
+	sql, args, _ := sq.Insert("event_log").Columns("event_id", "description", "member_id", "gmt_create", "actor_member_id", "actor_client_id").
+		Values(eventLog.EventId, eventLog.Description, eventLog.MemberId, util.GetDate(), member, client).ToSql()
 	var eventLogId int64
-	err := db.QueryRow(sql+"RETURNING event_log_id", args...).Scan(&eventLogId)
+	err := conn.QueryRow(sql+"RETURNING event_log_id", args...).Scan(&eventLogId)
 	if err != nil {
 		return err
 	}
@@ -302,7 +310,7 @@ func SetEventAction(eventLogId int64, action string, conn *sqlx.Tx) error {
 		SELECT event_action_id FROM event_action WHERE action=?))
 		ON DUPLICATE KEY UPDATE event_action_id=(
 		SELECT event_action_id FROM event_action WHERE action= ? )`
-	if db.DriverName() == "pqHooked" {
+	if db.DriverName() == "pqHooked" || db.DriverName() == "postgres" {
 		sql = `INSERT INTO event_event_action_relation VALUES ($1,(
 		SELECT event_action_id FROM event_action WHERE action=$2))
 		ON CONFLICT (event_log_id) DO UPDATE SET event_action_id=(
@@ -329,7 +337,7 @@ func SetEventStatus(eventId int64, status string, conn *sqlx.Tx) (sql.Result, er
 	VALUES (?, (Select event_status_id from event_status where status = ?))
 	ON DUPLICATE KEY UPDATE event_status_id=(SELECT event_status_id FROM event_status WHERE status=?)`
 
-	if db.DriverName() == "pqHooked" {
+	if db.DriverName() == "pqHooked" || db.DriverName() == "postgres" {
 		sql = `INSERT INTO event_event_status_relation (event_id, event_status_id)
 		VALUES ($1, (Select event_status_id from event_status where status = $2))
 		ON CONFLICT (event_id) DO UPDATE SET event_status_id=(SELECT event_status_id FROM event_status WHERE status=$3)`
@@ -340,7 +348,7 @@ func SetEventStatus(eventId int64, status string, conn *sqlx.Tx) (sql.Result, er
 
 func GetEventClientId(eventId int64) (int64, error) {
 	var clientId int64
-	sql, args, _ := sq.Select("client_id").From("event").Where(squirrel.Eq{"event_id": eventId}).ToSql()
+	sql, args, _ := sq.Select("client_id").From("event_view").Where(squirrel.Eq{"event_id": eventId}).ToSql()
 	err := db.Get(&clientId, sql, args...)
 	if err != nil {
 		return 0, err
@@ -374,9 +382,9 @@ func CreateEventPhotos(eventId int64, photos []model.EventPhoto, check func(stat
 	if err := check(current.Status, current.Count); err != nil {
 		return err
 	}
-	insert := sq.Insert("event_photo").Columns("event_id", "object_key", "member_id", "gmt_create")
+	insert := sq.Insert("event_photo").Columns("event_id", "object_key", "member_id", "gmt_create", "uploader_id")
 	for _, p := range photos {
-		insert = insert.Values(eventId, p.ObjectKey, p.MemberId, p.GmtCreate)
+		insert = insert.Values(eventId, p.ObjectKey, p.MemberId, p.GmtCreate, squirrel.Expr("member_uuid(?)", p.MemberId))
 	}
 	sql, args, err := insert.ToSql()
 	if err != nil {

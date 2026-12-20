@@ -101,8 +101,8 @@ func testRepairFeed(t *testing.T, f *fixture, db *sql.DB) {
 	}
 	start := poll(nil, object{})
 	require.Empty(t, start["events"])
-	insert := `INSERT INTO event(event_id,client_id,model,problem,phone,gmt_create,gmt_modified)
- VALUES ($1,1,'Laptop','Private','5551234',now(),now())`
+	insert := `INSERT INTO event(event_id,requester_id,model,problem,phone,gmt_create,gmt_modified)
+ VALUES ($1,(SELECT user_id FROM client_profile WHERE client_id=1),'Laptop','Private','5551234',now(),now())`
 	tx, err := db.Begin()
 	require.NoError(t, err)
 	defer tx.Rollback()

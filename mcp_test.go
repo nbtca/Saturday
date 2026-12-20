@@ -180,7 +180,7 @@ func (f *fixture) authorize(t *testing.T, subject string) *mcp.ClientSession {
 					return nil, err
 				}
 				q := u.Query()
-				if q.Get("client_id") != clientID || q.Get("resource") != f.origin || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback || q.Get("scope") != "events:read members:read" {
+				if q.Get("client_id") != clientID || q.Get("resource") != f.origin || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback || (q.Get("scope") != "events:read members:read" && q.Get("scope") != "members:read events:read") {
 					return nil, errors.New("invalid authorization request")
 				}
 				if !allow {
