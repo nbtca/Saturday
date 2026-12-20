@@ -1,8 +1,10 @@
 FROM golang AS builder
-COPY . /app
 WORKDIR /app
-RUN go env -w CGO_ENABLED=0 &&\
-  go build -v -o saturday .
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 go build -v -o saturday .
 
 FROM alpine:latest AS deploy
 ENV TZ=Asia/Shanghai
