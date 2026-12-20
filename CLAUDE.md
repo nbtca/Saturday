@@ -87,7 +87,6 @@ This is a REST API server built in Go using the Huma v2 framework for the NBTCA 
 - **WeChat**: Mini-program API integration
 - **GitHub**: Issue tracking and webhook handling
 - **Aliyun OSS**: File storage
-- **Dify**: AI service integration
 - **NSQ**: Message queue for events and logging
 
 ### Configuration

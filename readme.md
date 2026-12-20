@@ -38,8 +38,6 @@ See [read-only MCP access](docs/mcp.md) for Logto setup, tools and the disposabl
 | `GITHUB_REPO`              | GitHub repository name        |
 | `GITHUB_TOKEN`             | GitHub personal access token  |
 | `GITHUB_WEBHOOK_SECRET`    | GitHub webhook signing secret |
-| `DIFY_API_ENDPOINT`        | Dify API base URL             |
-| `DIFY_API_KEY`             | Dify API key                  |
 | `NSQ_HOST`                 | NSQ daemon host and port      |
 | `NSQ_SECRET`               | NSQ secret (optional)         |
 | `NSQ_EVENT_TOPIC`          | NSQ event topic name          |

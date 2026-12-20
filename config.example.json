@@ -31,10 +31,6 @@
     "token": "<REDACTED>",
     "webhook_secret": "<REDACTED>"
   },
-  "dify": {
-    "api_endpoint": "http://dify-cloud.nbtca.space/v1",
-    "api_key": "<REDACTED>"
-  },
   "nsq": {
     "host": "nsqd.app.nbtca.space:4150",
     "secret": "<REDACTED>",
