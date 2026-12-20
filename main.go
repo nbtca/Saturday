@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -70,6 +71,21 @@ func readConsulConfig(addr, key string) error {
 	return viper.ReadConfig(res.Body)
 }
 
+func webhookProxy() (string, error) {
+	proxy := viper.GetString("mcp.webhook_proxy")
+	if path := viper.GetString("mcp.webhook_proxy_file"); path != "" {
+		if proxy != "" {
+			return "", fmt.Errorf("set only one of MCP_WEBHOOK_PROXY and MCP_WEBHOOK_PROXY_FILE")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || strings.TrimSpace(string(data)) == "" {
+			return "", fmt.Errorf("MCP_WEBHOOK_PROXY_FILE must point to a readable, non-empty proxy secret")
+		}
+		proxy = strings.TrimSpace(string(data))
+	}
+	return proxy, nil
+}
+
 func main() {
 
 	if err := initConfig(); err != nil {
@@ -92,6 +108,14 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		proxy, err := webhookProxy()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = hooks.ConfigureProxy(proxy, viper.GetString("mcp.webhook_doh")); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("MCP webhook proxy enabled=%t", proxy != "")
 	}
 	r := router.SetupRouterWithWebhooks(hooks)
 	if hooks != nil {
