@@ -47,9 +47,24 @@ func Mount(r chi.Router, origin, logto string) error {
 	// Build the schemas once. Each request sees only its authorized tools.
 	servers := map[permissions]*mcp.Server{}
 	for _, p := range []permissions{{events: true}, {members: true}, {events: true, members: true}} {
-		s := mcp.NewServer(&mcp.Implementation{Name: "saturday", Version: "1.0.0"}, nil)
+		caps := &mcp.ServerCapabilities{}
+		if p.events {
+			caps.AddExtension("io.modelcontextprotocol/events", nil)
+		}
+		s := mcp.NewServer(&mcp.Implementation{
+			Name: "saturday", Version: "1.1.0",
+			Icons: []mcp.Icon{{Source: iconURI, MIMEType: "image/png", Sizes: []string{"64x64"}}},
+		}, &mcp.ServerOptions{Capabilities: caps})
+		registerProfile(s)
 		if p.events {
 			registerEvents(s)
+			registerApp(s, origin)
+			if err := mcp.AddReceivingCustomMethod(s, "events/list", listTypes); err != nil {
+				return err
+			}
+			if err := mcp.AddReceivingCustomMethod(s, "events/poll", poll); err != nil {
+				return err
+			}
 		}
 		if p.members {
 			registerMembers(s)
@@ -68,6 +83,9 @@ func Mount(r chi.Router, origin, logto string) error {
 		if grants(auth.TokenInfoFromContext(r.Context()).Scopes) == (permissions{}) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", `+challenge)
 			http.Error(w, "missing MCP read scope", http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("Mcp-Method") == "events/poll" && !checkPollHeader(w, r) {
 			return
 		}
 		transport.ServeHTTP(w, r)
@@ -111,11 +129,21 @@ func verifier(issuer, resource string) auth.TokenVerifier {
 			return nil, auth.ErrInvalidToken
 		}
 		var claims struct {
-			Scope string `json:"scope"`
+			Scope    string `json:"scope"`
+			Name     string `json:"name"`
+			Nickname string `json:"nickname"`
 		}
 		if token.Claims(&claims) != nil {
 			return nil, auth.ErrInvalidToken
 		}
-		return &auth.TokenInfo{UserID: token.Subject, Expiration: token.Expiry, Scopes: strings.Fields(claims.Scope)}, nil
+		scopes := strings.Fields(claims.Scope)
+
+		return &auth.TokenInfo{UserID: token.Subject, Expiration: token.Expiry, Scopes: scopes, Extra: map[string]any{
+			"profile": connectedProfile{
+				ID:       profileID(issuer, token.Subject),
+				Name:     strings.TrimSpace(claims.Name),
+				Nickname: strings.TrimSpace(claims.Nickname),
+			},
+		}}, nil
 	}
 }

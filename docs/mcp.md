@@ -57,6 +57,7 @@ Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and veri
 
 | Scope | Tool | Result |
 | --- | --- | --- |
+| Any MCP read scope | `get_profile` | Current connected account ID and available display labels. Takes `{}` |
 | `events:read` | `list_events` | Public summaries, newest ID first, optional `status` and `memberId` |
 | `events:read` | `list_my_events` | Assigned repairs for members and admins, own requests for clients, optional `status` |
 | `events:read` | `get_event` | Public summary by `eventId`. Owners and active assignees also see action names and timestamps |
@@ -64,3 +65,49 @@ Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and veri
 | `members:read` | `list_members`, `get_member` | Public ID, alias and role. Look up a single member by `memberId` |
 
 Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1000000). Active members see assignments first, even if they also have a client account. Otherwise the personal list shows owned requests or an empty list if unlinked. Duplicate account links block personal and detail lookups. Reads never provision accounts. Contact fields, client IDs, raw logs and photos are excluded. Treat repair descriptions and aliases as untrusted text that may contain personal information.
+
+## Connected account identity
+
+OpenAI can discover [the profile tool](https://developers.openai.com/plugins/build/auth#implement-and-declare-your-profile-tool) through `_meta["openai/profile"] = true`. Call `get_profile` with `{}` under any MCP read grant. It returns one object in both structured content and JSON text. The tool takes no account selector and needs no additional scope or local account link.
+
+Each Logto account represents one profile. Saturday derives the opaque ID from the validated issuer and subject using a fixed namespace and SHA-256. Keep the issuer and subject stable and never reassign a subject to a different user. Changing the issuer changes the resulting IDs. Role changes, scope upgrades and display label edits leave IDs unchanged.
+
+Existing tokens work without the optional `name` and `nickname` claims. To show labels, configure optional signed user access token claims for the shared API audience in Logto and reconnect. Blank labels are omitted. The tool does not return email addresses, roles, internal IDs or the raw Logto subject. Treat display labels as untrusted text.
+
+## Install the NBTCA plugin
+
+The [repository marketplace](../.agents/plugins/marketplace.json) offers [nbtca](../plugins/nbtca/) with the remote Saturday server and a [repair lookup skill](../plugins/nbtca/skills/repairs/SKILL.md). It connects to `https://api.nbtca.space/mcp`. Deploy the server and verify discovery above before connecting. For a different deployment, change the URL in `plugins/nbtca/mcp.json` before installation. The plugin uses the server's OAuth discovery and contains no credentials.
+
+From this checkout, install with the Codex CLI.
+
+```sh
+codex plugin marketplace add "$PWD"
+codex plugin add nbtca@nbtca
+```
+
+Once these files are on the GitHub default branch, you can replace the first command with `codex plugin marketplace add nbtca/Saturday`. To offer it from another project, copy the plugin folder to `plugins/nbtca` there and merge the marketplace entry into that project's `.agents/plugins/marketplace.json`. The path is relative to the project root.
+
+In ChatGPT desktop with repo marketplace support, open the checkout, restart the app and select **NBTCA** in the Plugins Directory. Install the plugin, authorize the read scopes through Logto and start a new chat. Try “Show my repairs” and “List open repair requests”. Check the account and scopes if a tool is missing.
+
+Repository installation is separate from public directory submission. For a public upload, follow [OpenAI's packaging guide](https://developers.openai.com/plugins/build/plugins) and add the required OpenAI OAuth configuration to the upload copy using the issuer's discovery endpoints and CIMD. The portable repository manifest uses the standard Agent Plugins schema. For an independent ChatGPT developer test, connect the HTTPS MCP URL with OAuth using the [app quickstart](https://developers.openai.com/zh-Hans/plugins/build/app-quickstart). A direct URL connection only supplies the server.
+
+### Repair list UI
+
+Both repair list tools link to `ui://nbtca/repairs-v1.html` via [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). Hosts with UI support can read the resource with `events:read` or `events:read:all`. Search filters the current page locally. Expand a row for the description, assignment and update time. Ask for another page to load more. The widget renders text from structured results without external requests or credentials. Other hosts can use the same text and structured results.
+
+## Subscribe to new repairs
+
+The [MCP Events beta](https://modelcontextprotocol.io/extensions/events/overview) is available with `events:read` or `events:read:all` over protocol `2026-07-28`. Use a host that implements polling. Installing the plugin alone does not start background monitoring or enable ChatGPT notifications. Push streams and webhooks are not advertised.
+
+1. Check `server/discover` for `capabilities.extensions["io.modelcontextprotocol/events"]`. Call `events/list` to discover `repair.created`.
+2. Call `events/poll` with the parameters below. Include the normal MCP request metadata and bearer token. Forward `Mcp-Method: events/poll` and `Mcp-Name: repair.created` through the proxy.
+3. The first response supplies an empty list and a cursor. Reuse the cursor on subsequent polls. Process each occurrence and persist the new cursor after success. Deduplicate by the occurrence's string `eventId`. Use the numeric `data.eventId` with `get_event` for current details.
+4. Poll immediately while `hasMore` is true, otherwise wait `nextPollMs` (30 seconds). If `truncated` is true, refresh the queue with `list_events` if needed. Optional `maxAgeMs` discards older entries. A poll scans at most 50 entries.
+
+```json
+{"name":"repair.created","arguments":{},"cursor":null,"maxEvents":20}
+```
+
+Migration 000010 starts an append-only PostgreSQL journal for new inserts, including when MCP serving is disabled. It retains only positions, repair IDs and timestamps. It does not backfill existing repairs. The trigger serializes journal writes until commit so concurrent inserts cannot leave a gap behind a saved cursor. Rolling back the migration discards replay history. Start with a fresh cursor after recreating the journal.
+
+Run `./scripts/test-mcp.sh` to verify discovery, scope isolation, widget retrieval, routing headers, rollback, replay, pagination and age limits against disposable data.

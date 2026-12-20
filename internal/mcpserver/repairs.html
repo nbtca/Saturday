@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBTCA repairs</title>
+<style>
+:root { color-scheme: light dark; font: 14px/1.5 system-ui,sans-serif;
+  --muted:light-dark(#586578,#afbdcd); --line:light-dark(#dce2e9,#39434e);
+  --accent:light-dark(#086554,#76dfbf) }
+body { margin:0; padding:16px; color:light-dark(#192434,#edf2f7) }
+header,summary { display:flex; align-items:center; gap:10px }
+header img { background:white; border-radius:50% }
+h1 { margin:0; font-size:18px; flex:1 }
+small,footer,p { color:var(--muted); font-size:13px }
+input { box-sizing:border-box; width:100%; border:1px solid var(--line); background:transparent;
+  border-radius:9px; padding:9px 12px; font:inherit; margin:12px 0 }
+main { max-height:360px; overflow:auto }
+details { border-top:1px solid var(--line); overflow-wrap:anywhere }
+summary { padding:12px 0; cursor:pointer; list-style:none }
+summary::-webkit-details-marker { display:none }
+summary::after { content:"›"; font-size:18px; color:var(--muted) }
+details[open] summary::after { transform:rotate(90deg) }
+strong { flex:1; min-width:0 }
+span { font-size:12px; font-weight:600; border-radius:10px; padding:3px 9px;
+  color:var(--accent); background:color-mix(in srgb,currentColor 10%,transparent) }
+span[data-status=closed],span[data-status=cancelled] { color:var(--muted) }
+p { margin:0 0 10px; white-space:pre-wrap }
+footer { padding-bottom:12px }
+</style>
+<header><img src="{{iconURI}}" alt="" width="32" height="32"><h1>NBTCA repairs</h1><small aria-live="polite"></small></header>
+<input type="search" placeholder="Find a repair on this page" aria-label="Find a repair on this page" hidden>
+<main>Loading…</main>
+<script>
+const main = document.querySelector("main");
+const search = document.querySelector("input");
+const count = document.querySelector("small");
+let repairs = [];
+function element(tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+function render() {
+  const term = search.value.trim().toLowerCase();
+  const rows = repairs.filter(r =>
+    ["#" + r.eventId, r.model, r.problem, r.status, r.memberId].join(" ").toLowerCase().includes(term));
+  count.textContent = rows.length + " / " + repairs.length;
+  main.replaceChildren();
+  if (!rows.length) main.textContent = repairs.length ? "No matches on this page." : "No repairs found.";
+  for (const r of rows) {
+    const card = document.createElement("details");
+    const title = document.createElement("summary");
+    const status = element("span", r.status);
+    status.dataset.status = r.status;
+    title.append(element("small", "#" + r.eventId), element("strong", r.model || "Repair"), status);
+    card.append(title, element("p", r.problem),
+      element("footer", (r.memberId ? "Member " + r.memberId : "Unassigned") + " · Updated " + r.updated));
+    main.append(card);
+  }
+}
+search.oninput = render;
+function send(message) {
+  parent.postMessage({jsonrpc:"2.0", ...message}, "*");
+}
+let ready = false;
+addEventListener("message", ({source, data}) => {
+  if (source !== parent || data?.jsonrpc !== "2.0") return;
+  if (data.id === 1 && !ready) {
+    if (!data.result) {
+      main.textContent = "Could not connect to the app host.";
+      return;
+    }
+    ready = true;
+    send({method:"ui/notifications/initialized", params:{}});
+    new ResizeObserver(() => send({method:"ui/notifications/size-changed",
+      params:{height:document.body.offsetHeight}})).observe(document.body);
+  }
+  if (data.method === "ui/notifications/tool-result") {
+    const result = data.params;
+    search.value = "";
+    repairs = result?.structuredContent?.events;
+    if (result?.isError || !Array.isArray(repairs)) {
+      repairs = [];
+      count.textContent = "";
+      search.hidden = true;
+      main.textContent = "Could not load repairs.";
+      return;
+    }
+    search.hidden = !repairs.length;
+    render();
+  }
+});
+send({id:1, method:"ui/initialize", params:{protocolVersion:"2026-01-26",
+  appInfo:{name:"nbtca-repairs",version:"1.0.0"},appCapabilities:{}}});
+</script>
+</html>
