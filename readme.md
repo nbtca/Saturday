@@ -17,6 +17,9 @@ See [MCP access and repair workflows](docs/mcp.md) for Logto setup, the [NBTCA p
 | -------------------------- | ----------------------------- |
 | `MCP_ENABLED` | Enable authenticated MCP tools and discovery (default false) |
 | `MCP_WEBHOOK_KEY` | Optional shared base64-encoded 32-byte encryption key for [ChatGPT event subscriptions](docs/mcp.md#enable-chatgpt-webhooks). Omit for polling only |
+| `MCP_WEBHOOK_PROXY_FILE` | Optional path to a secret containing an HTTP CONNECT proxy URL for [webhook requests](docs/mcp.md#webhook-proxy) |
+| `MCP_WEBHOOK_PROXY` | Optional inline proxy URL, mutually exclusive with the secret file |
+| `MCP_WEBHOOK_DOH` | Optional DNS-over-HTTPS JSON resolver for IPv4 lookup through the proxy |
 | `MCP_ORIGIN` | External origin such as `https://api.nbtca.space`, required when MCP is enabled |
 | `DB_DATASOURCE`            | PostgreSQL connection string  |
 | `ALIYUN_ACCESS_KEY_ID`     | Aliyun access key ID          |

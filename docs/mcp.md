@@ -156,7 +156,7 @@ Use the occurrence's string `eventId` for deduplication within a subscription. U
 
 1. Deploy Saturday with MCP enabled and migration 000015 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
 2. Restart the API with the key present. Without the key the server keeps polling enabled and omits webhook methods and the ChatGPT event capability. A malformed key prevents startup. Changing or losing the key makes stored destinations unreadable. Stop subscriptions before a planned key replacement, then subscribe again.
-3. Allow direct outbound DNS and HTTPS on port 443. Saturday validates public destination addresses at connection time, preserves TLS hostname checks and rejects redirects. Forward `Authorization`, `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` through the inbound proxy. Avoid logging request bodies because subscribe requests contain secrets.
+3. Allow outbound DNS and HTTPS on port 443, or configure the [webhook proxy](#webhook-proxy). Saturday validates public destination addresses at connection time, preserves TLS hostname checks and rejects redirects. Forward `Authorization`, `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` through the inbound proxy. Avoid logging request bodies because subscribe requests contain secrets.
 4. Follow [OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events). Rescan the authenticated MCP server in a plugin available to your cloud workspace. Check that the expected events appear alongside the tools. Use ChatGPT web or a desktop chat running in Work Cloud with event-triggered tasks enabled. A local repository installation alone does not establish a cloud subscription.
 5. Ask ChatGPT to monitor the event and describe the desired response. Confirm that the host creates a task. Trigger a matching change in a test environment, verify delivery and stop monitoring in ChatGPT to test cancellation.
 
@@ -165,6 +165,25 @@ Example requests
 - “Notify me in Chinese when a new NBTCA repair is created. Include its ID and model.”
 - “Monitor repair.assigned for memberId 1000000001 and notify me of each assignment.”
 - “Tell me when repair 42 changes status. Include its new status.”
+
+### Webhook proxy
+
+Saturday connects directly by default. An optional HTTP CONNECT proxy applies to verification and delivery only. The webhook client ignores process-wide proxy variables and never falls back to a direct connection on proxy failure. The proxy must be trusted, reachable over a private network, and able to tunnel **numeric public IPs** on port 443. HTTP proxy authentication is visible on the connection to the proxy. Keep the proxy off public networks.
+
+For Docker Swarm mount a read-only secret containing the complete proxy URL, for example `http://username:password@proxy:17890`. Percent-encode credentials as URL user information. Set the following environment variables and restart all replicas.
+
+```sh
+MCP_WEBHOOK_PROXY_FILE=/run/secrets/saturday_webhook_proxy
+MCP_WEBHOOK_DOH=https://1.1.1.1/dns-query
+```
+
+The corresponding Consul fields are `mcp.webhook_proxy_file` and `mcp.webhook_doh`. Alternatively set `mcp.webhook_proxy` or `MCP_WEBHOOK_PROXY` to the complete URL in protected configuration. Use only one URL source. An unreadable or empty secret fails startup when webhooks are enabled. Look for `MCP webhook proxy enabled=true` in the startup logs.
+
+The optional resolver requires a proxy. Use an HTTPS DNS JSON endpoint with a literal public IP, a valid certificate for that IP and no query string. The example uses Cloudflare and requests IPv4 A records. The resolver receives the callback hostname without its path, query string, payload or signing secret. Omit this setting to use the system resolver.
+
+Saturday checks every address returned by the resolver before tunneling to a validated IP. The original hostname remains the HTTP Host and TLS certificate identity. Redirects remain disabled. Configure the proxy to preserve the selected IP without re-resolving the TLS name. For Mihomo, route the webhook login with an `IN-USER` rule after special-use network rejects and before the catch-all direct rule. A hostname-only routing rule will miss numeric CONNECT requests. Keep the proxy's destination restrictions in place.
+
+Verify with a fresh subscription in ChatGPT. Check the server logs for `MCP events/subscribe` and `outcome=saved`. A successful HTTPS probe alone cannot establish that ChatGPT accepted a signed verification challenge.
 
 ### Subscription lifecycle
 
