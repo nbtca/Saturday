@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "nbtca",
-  "version": "1.0.2",
-  "description": "Browse NBTCA repairs, check your requests or assignments, and find repair members.",
+  "version": "1.1.0",
+  "description": "Browse NBTCA repairs, check your requests or assignments, find repair members, and monitor repair updates.",
   "extensions": {
     "com.openai": {
       "interface": {
@@ -10,7 +10,7 @@
         "composerIcon": "./assets/icon.png",
         "logo": "./assets/CA-logo.png",
         "shortDescription": "Check repairs and find NBTCA repair members",
-        "defaultPrompt": ["Show my repairs", "List open repair requests"]
+        "defaultPrompt": ["Show my repairs", "List open repair requests", "Notify me when a new repair is created"]
       }
     }
   }

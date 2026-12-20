@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/nbtca/saturday/internal/mcpserver"
 	"github.com/nbtca/saturday/repo"
 	"github.com/nbtca/saturday/router"
 	"github.com/nbtca/saturday/service"
@@ -83,7 +85,20 @@ func main() {
 	service.LogtoServiceApp = service.MakeLogtoService(viper.GetString("logto.endpoint"))
 	util.Logger.Debug("LogtoService initialized with endpoint: " + viper.GetString("logto.endpoint"))
 
-	r := router.SetupRouter()
+	var hooks *mcpserver.Webhooks
+	if key := viper.GetString("mcp.webhook_key"); viper.GetBool("mcp.enabled") && key != "" {
+		var err error
+		hooks, err = mcpserver.NewWebhooks(key)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	r := router.SetupRouterWithWebhooks(hooks)
+	if hooks != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go hooks.Run(ctx)
+	}
 
 	viper.SetDefault("port", 4000)
 	port := viper.GetInt("port")
