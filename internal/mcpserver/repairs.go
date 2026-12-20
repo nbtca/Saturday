@@ -32,35 +32,40 @@ type access struct {
 	Next    string   `json:"next,omitempty"`
 }
 
+type accessKey struct{}
+
 func myAccess(ctx context.Context) (access, error) {
+	if a, ok := ctx.Value(accessKey{}).(access); ok {
+		return a, nil
+	}
 	user, err := viewer(ctx)
 	if err != nil {
 		return access{}, err
 	}
 	info := auth.TokenInfoFromContext(ctx)
 	p := grants(info.Scopes)
-	a := access{user: user, Views: []string{}, Request: p.request}
+	a := access{user: user, Views: []string{}, Request: p.write}
 	if user.ClientId > 0 {
 		a.Views = append(a.Views, "requested")
 	}
 	if user.Id != "" {
 		a.Views = append(a.Views, "assigned")
-		a.Work = p.work
-		a.Contact = p.contact && p.work
-		if p.review {
+		a.Work = p.write
+		a.Contact = p.contact
+		if p.admin {
 			m, err := repo.GetMemberByLogtoId(info.UserID)
 			if err != nil {
 				return access{}, errors.New("membership unavailable")
 			}
 			a.Review = m.Role == "admin" && m.MemberId == user.Id
 		}
-	} else if p.work || p.review {
+	} else if p.contact || p.admin {
 		a.Next = "Sign in with an active repair membership."
 	}
 	if len(a.Views) == 0 && !a.Request {
 		a.Next = "No linked repair profile. Sign in with the account used for your repair."
 	}
-	a.Photos = p.photos && (a.Work || a.Review)
+	a.Photos = a.Work
 	return a, nil
 }
 func (a access) actions(e model.Event) []string {
@@ -76,7 +81,7 @@ func (a access) actions(e model.Event) []string {
 	}
 	if a.Work && assigned || a.Review {
 		out = append(out, "get_repair_work")
-		if a.Photos {
+		if a.Photos || a.Review {
 			out = append(out, "manage_repair_photos")
 		}
 	}
@@ -145,16 +150,16 @@ func registerRepairs(s *mcp.Server, p permissions, origin string) {
 			return apply(ctx, action, q, fields{})
 		})
 	}
-	if p.request || p.work && p.contact || p.photos && (p.work || p.review) {
+	if p.write || p.contact || p.admin {
 		registerForm(s, origin)
 	}
-	if p.photos && (p.work || p.review) {
-		registerPhotos(s)
+	if p.work || p.admin {
+		registerPhotos(s, p)
 	}
-	if p.request {
+	if p.write {
 		registerIntake(s)
-		simple("cancel_repair", "Cancel my own open request permanently.", requestScope, util.Cancel, true)
-		mcp.AddTool(s, writeTool("update_repair", "Edit the public model or problem of my open request. Omitted fields stay unchanged.", requestScope, false), func(ctx context.Context, _ *mcp.CallToolRequest, q updateInput) (*mcp.CallToolResult, detail, error) {
+		simple("cancel_repair", "Cancel my own open request permanently.", writeScope, util.Cancel, true)
+		mcp.AddTool(s, writeTool("update_repair", "Edit the public model or problem of my open request. Omitted fields stay unchanged.", writeScope, false), func(ctx context.Context, _ *mcp.CallToolRequest, q updateInput) (*mcp.CallToolResult, detail, error) {
 			if !validText(q.Model, 40) && q.Model != "" || !validText(q.Problem, 500) && q.Problem != "" || q.Model == "" && q.Problem == "" {
 				return nil, detail{}, errors.New("provide a model (1–40 characters) or problem (1–500 characters)")
 			}
@@ -162,9 +167,9 @@ func registerRepairs(s *mcp.Server, p permissions, origin string) {
 		})
 	}
 	if p.work {
-		simple("accept_repair", "Take an open repair for yourself. Only active members can claim it.", workScope, util.Accept, false)
-		simple("release_repair", "Release your accepted repair to the open queue. This clears your assignment.", workScope, util.Drop, true)
-		mcp.AddTool(s, writeTool("submit_repair_report", "Submit work for review or replace your pending report. Only the assignee can do this. Does not close a repair.", workScope, false), func(ctx context.Context, _ *mcp.CallToolRequest, q reportInput) (*mcp.CallToolResult, detail, error) {
+		simple("accept_repair", "Take an open repair for yourself. Only active members can claim it.", writeScope, util.Accept, false)
+		simple("release_repair", "Release your accepted repair to the open queue. This clears your assignment.", writeScope, util.Drop, true)
+		mcp.AddTool(s, writeTool("submit_repair_report", "Submit work for review or replace your pending report. Only the assignee can do this. Does not close a repair.", writeScope, false), func(ctx context.Context, _ *mcp.CallToolRequest, q reportInput) (*mcp.CallToolResult, detail, error) {
 			op := map[string]util.Action{"submit": util.Commit, "revise": util.AlterCommit}[q.Mode]
 			if op == "" || !validText(q.Content, 255) {
 				return nil, detail{}, errors.New("choose submit or revise and provide 1–255 characters of report text")
@@ -174,23 +179,23 @@ func registerRepairs(s *mcp.Server, p permissions, origin string) {
 			}
 			return apply(ctx, op, q.change, fields{Content: q.Content, Size: q.Size})
 		})
-		if p.contact {
-			registerContact(s)
-		}
 	}
-	if p.review {
-		simple("close_repair", "Approve the reviewed submission and close a committed repair permanently. Use the version you reviewed.", reviewScope, util.Close, true)
-		mcp.AddTool(s, writeTool("return_repair", "Return a committed repair to its technician for corrections. Feedback stays private to staff.", reviewScope, true), func(ctx context.Context, _ *mcp.CallToolRequest, q returnInput) (*mcp.CallToolResult, detail, error) {
+	if p.contact {
+		registerContact(s)
+	}
+	if p.admin {
+		simple("close_repair", "Approve the reviewed submission and close a committed repair permanently. Use the version you reviewed.", adminScope, util.Close, true)
+		mcp.AddTool(s, writeTool("return_repair", "Return a committed repair to its technician for corrections. Feedback stays private to staff.", adminScope, true), func(ctx context.Context, _ *mcp.CallToolRequest, q returnInput) (*mcp.CallToolResult, detail, error) {
 			if !validText(q.Reason, 500) {
 				return nil, detail{}, errors.New("give the technician a reason in 1–500 characters")
 			}
 			return apply(ctx, util.Reject, q.change, fields{Reason: q.Reason})
 		})
 	}
-	if p.work || p.review {
-		scope := workScope
-		if !p.work {
-			scope = reviewScope
+	if p.work || p.admin {
+		scope := writeScope
+		if p.admin {
+			scope = adminScope
 		}
 		mcp.AddTool(s, tool("get_repair_work", "Inspect work reports, effort, photo IDs and private feedback as the assignee or reviewer. Read before deciding a review.", eventsScope, scope), readWork)
 	}
@@ -212,12 +217,10 @@ func apply(ctx context.Context, op util.Action, q change, f fields) (*mcp.CallTo
 	p := grants(info.Scopes)
 	allowed := false
 	switch op {
-	case util.Create, util.Update, util.Cancel:
-		allowed = p.request
-	case util.Accept, util.Drop, util.Commit, util.AlterCommit:
-		allowed = p.work
+	case util.Create, util.Update, util.Cancel, util.Accept, util.Drop, util.Commit, util.AlterCommit:
+		allowed = p.write
 	case util.Close, util.Reject:
-		allowed = p.review
+		allowed = p.admin
 	}
 	if !allowed {
 		return nil, detail{}, repo.ErrRepairAccess
@@ -266,6 +269,10 @@ func apply(ctx context.Context, op util.Action, q change, f fields) (*mcp.CallTo
 			err = errors.New("could not verify the change. Retry with the same requestId")
 		}
 		return nil, detail{}, err
+	}
+	if op == util.Create {
+		// The transaction may have created the requester link.
+		ctx = context.WithValue(ctx, accessKey{}, nil)
 	}
 	if !result.Replayed {
 		service.PublishRepair(result, info.UserID)

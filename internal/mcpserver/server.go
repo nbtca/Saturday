@@ -24,11 +24,9 @@ const (
 	metadataPath   = "/.well-known/oauth-protected-resource"
 	eventsScope    = "events:read"
 	allEventsScope = "events:read:all"
-	requestScope   = "repairs:request"
-	workScope      = "repairs:work"
-	reviewScope    = "repairs:review"
-	photoScope     = "repairs:photos"
-	contactScope   = "repairs:contact"
+	writeScope     = "events:write"
+	adminScope     = "events:admin"
+	contactScope   = "events:contact"
 	membersScope   = "members:read"
 )
 
@@ -49,7 +47,7 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 	r.Handle(metadataPath, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               origin,
 		AuthorizationServers:   []string{issuer},
-		ScopesSupported:        []string{eventsScope, allEventsScope, membersScope, requestScope, workScope, reviewScope, contactScope, photoScope},
+		ScopesSupported:        []string{eventsScope, writeScope, adminScope, contactScope, membersScope},
 		BearerMethodsSupported: []string{"header"},
 	}))
 	// Cache by bounded grant combinations, never by principal or raw scope strings.
@@ -97,7 +95,7 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 		servers[p] = transport
 		return transport, nil
 	}
-	// Clients may otherwise request every advertised scope, including read-all.
+	// Clients may otherwise request every advertised scope, including write and admin.
 	challenge := `resource_metadata="` + origin + metadataPath + `", scope="` + eventsScope + " " + membersScope + `"`
 	requireToken := auth.RequireBearerToken(verifier(issuer, origin), &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: origin + metadataPath,
@@ -108,6 +106,16 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", `+challenge)
 			http.Error(w, "missing MCP read scope", http.StatusForbidden)
 			return
+		}
+		// Only cache the effective tool set. Account links stay request-local.
+		if p.write || p.admin || p.contact {
+			a, err := myAccess(r.Context())
+			if err != nil {
+				http.Error(w, "repair access unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			p.work, p.admin, p.contact = a.Work, a.Review, a.Contact
+			r = r.WithContext(context.WithValue(r.Context(), accessKey{}, a))
 		}
 		transport, err := serverFor(p)
 		if err != nil {
@@ -140,18 +148,17 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 	return nil
 }
 
-type permissions struct{ events, members, request, work, review, contact, photos bool }
+type permissions struct{ events, members, write, work, admin, contact bool }
 
 func grants(scopes []string) permissions {
+	// Legacy read-all still supplies event read access, never admin authority.
 	events := slices.Contains(scopes, eventsScope) || slices.Contains(scopes, allEventsScope)
 	return permissions{
 		events:  events,
-		request: events && slices.Contains(scopes, requestScope),
-		work:    events && slices.Contains(scopes, workScope),
-		review:  events && slices.Contains(scopes, reviewScope),
-		contact: events && slices.Contains(scopes, contactScope),
-		photos:  events && slices.Contains(scopes, photoScope),
 		members: slices.Contains(scopes, membersScope),
+		write:   events && slices.Contains(scopes, writeScope),
+		admin:   events && slices.Contains(scopes, adminScope),
+		contact: events && slices.Contains(scopes, contactScope),
 	}
 }
 

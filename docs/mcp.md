@@ -10,19 +10,23 @@ The official Go MCP client v1.9.1 connects over HTTP to the Saturday router. It 
 
 ## Configure Logto before enabling Saturday
 
-1. Use the existing API resource `https://api.nbtca.space` (no trailing slash). Create or reuse three API permissions and assign them to user roles.
+1. Use the existing API resource `https://api.nbtca.space` (no trailing slash). Configure the following five permissions. Existing installations with the original read permissions only need to add `events:write`, `events:admin` and `events:contact` for the full workflow.
 
    | Permission | Suggested roles | Access |
    | --- | --- | --- |
    | `events:read` | Client, Repair Member, Repair Admin | Public summaries, personal list and history for owned or actively assigned repairs |
-   | `events:read:all` | Repair Admin only | Includes event reads and adds history across repairs for an active linked member |
+   | `events:write` | Client, Repair Member, Repair Admin | Own requests plus technician actions and photo edits where authorized |
+   | `events:admin` | Repair Admin | Cross-repair history, work and photo review, return and approval, review alerts |
+   | `events:contact` | Repair Member, Repair Admin | Preferred contact for the caller’s current active assignment |
    | `members:read` | Client, Repair Member, Repair Admin | Public directory |
+
+   **Compatibility.** Existing `events:read:all` tokens still provide event reads and cross-repair history for active linked members. Discovery omits this legacy permission. Keep its existing Logto grants while old clients depend on them. It grants no review actions, private work reports, photos, contact access or writes by itself.
 
    REST and MCP share an audience. Any valid token for this API with one of these permissions can use the corresponding MCP tools, regardless of which app obtained it. Review existing grants for these scope names before enabling MCP.
 
    Saturday checks the space-separated `scope` claim. Role names are managed in Logto. Keep these scopes off machine-to-machine roles. Saturday trusts the issuer to restrict them to users. It verifies the signature, expiration, issuer, subject and sole audience. Use short token lifetimes because grants persist until expiry.
 
-2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. For elevated access, allow `events:read:all` on a trusted registered app and explicitly request it. Discovery also advertises the optional workflow grants below. The initial Bearer challenge suggests the two basic scopes.
+2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. Allow additional scopes only on trusted registered apps and request them explicitly. The initial Bearer challenge suggests the two basic scopes.
 3. For a client without CIMD, register a public third-party application with the client's exact callback URL, authorization code flow and PKCE. Grant the appropriate scopes and enter that client ID in the MCP client.
 4. Set the following Saturday environment variables and restart the API. Replace the example issuer host. The origin is the external API origin without a path. HTTP is allowed only on loopback.
 
@@ -40,7 +44,7 @@ Forward the Authorization header and both paths below through the reverse proxy.
 
 Check active memberships in Saturday before deploying. With `events:read`, a linked local member or admin can view assigned history even if their identity-provider role has changed. Deactivate the local membership when removing assignment access.
 
-Configure the scopes first and deploy the new server to all instances before removing the MCP-specific `saturday_roles` logic from Logto. Preserve unrelated custom claims. Existing tokens with only basic scopes lose cross-repair history access. Reauthorize trusted admin clients with `events:read:all` to restore it.
+Configure the scopes first and deploy the new server to all instances before removing the MCP-specific `saturday_roles` logic from Logto. Preserve unrelated custom claims. Existing tokens with only basic scopes lose cross-repair history access. Use `events:read` with `events:admin` for trusted reviewers who need decision authority. Keep the legacy grant for integrations that only read history.
 
 ## Verify browser sign-in on a staging tenant
 
@@ -53,7 +57,7 @@ curl -i -X POST "$MCP_ORIGIN/mcp"
 claude mcp add --transport http saturday "$MCP_ORIGIN/mcp"
 ```
 
-Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and verify no tools can run. Reconnect, verify the client host on the consent page and approve read access. Ask for your assigned repairs and compare the IDs with Saturday. Record the Logto and client versions when validating a deployment. Repeat with a client account and an events-only grant. The member tools should then be absent. Verify that an admin with only basic scopes cannot see an unrelated repair’s history. Reauthorize with the elevated scope and verify that history appears.
+Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and verify no tools can run. Reconnect, verify the client host on the consent page and approve read access. Ask for your assigned repairs and compare the IDs with Saturday. Record the Logto and client versions when validating a deployment. Repeat with a client account and an events-only grant. The member tools should then be absent. Verify that an admin with only basic scopes cannot see an unrelated repair’s history. Reauthorize a local admin with both `events:read` and `events:admin` and verify that history appears.
 
 | Scope | Tool | Result |
 | --- | --- | --- |
@@ -70,16 +74,16 @@ Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1
 
 Apply migration 000015 before serving these tools. All API instances must use the migrated schema. Back up the database before rolling back. Rollback removes revision counters, retry receipts, private feedback and the new subscription history. Existing public filters continue to work. Stop new servers before running the down migration.
 
-Keep the initial challenge read-only. Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read` or `events:read:all`. The server selects tools by grants and checks membership and ticket relationships when called. A scope alone never grants an admin role.
+Keep the initial challenge read-only. Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read` or `events:read:all`. Tool discovery combines grants with current local membership. Ownership, assignment and state are checked for each ticket. A scope alone never grants an admin role.
 
 | Additional permission | Tools | Access |
 | --- | --- | --- |
 | None | `get_my_access` | Personal views and effective capabilities. The profile tool remains unchanged. |
-| `repairs:request` | `prepare_repair_input`, widget actions `create_repair` and `update_repair_contact`, `update_repair`, `cancel_repair` | Submit for yourself. Submission creates a client profile if needed. Edit the model or problem and cancel only your own open requests. |
-| `repairs:work` | `accept_repair`, `release_repair`, `submit_repair_report`, `get_repair_work` | Active members and admins claim open tickets. Only the current assignee can release accepted work, submit or revise it. |
-| `repairs:review` | `get_repair_work`, `return_repair`, `close_repair` | Active admins can review reports and return or close committed work. Private feedback is separate from the GitHub and public action logs. |
-| `repairs:contact` and work | `get_repair_contact` | Preferred contact for the current assignee while accepted or committed. |
-| `repairs:photos` and work or review | `manage_repair_photos`, widget actions `add_repair_photo`, `remove_repair_photo` | Assignee or reviewer. Edit only accepted or committed repairs. JPEG/WebP up to 5 MiB each and 20 per repair. |
+| `events:write` | `prepare_repair_input`, widget actions `create_repair` and `update_repair_contact`, `update_repair`, `cancel_repair` | Submit for yourself. Submission creates a client profile if needed. Edit the model or problem and cancel only your own open requests. |
+| `events:write` | `accept_repair`, `release_repair`, `submit_repair_report`, `get_repair_work` | Active members and admins claim open tickets. Only the current assignee can release accepted work, submit or revise it. |
+| `events:admin` | `get_repair_work`, `return_repair`, `close_repair` | Active admins can review reports and return or close committed work. Private feedback is separate from the GitHub and public action logs. |
+| `events:contact` | `get_repair_contact` | Preferred contact for the current assignee while accepted or committed. |
+| `events:write` for edits | `manage_repair_photos`, widget actions `add_repair_photo`, `remove_repair_photo` | Assignees with write access and admins with `events:admin` can view photos. Admins also need `events:write` for edits. Edit only accepted or committed repairs. JPEG/WebP up to 5 MiB each and 20 per repair. |
 
 Use `list_my_events` with `view=requested` or `view=assigned` to select either relationship explicitly. Without a view the member-first default remains. Check `linkRequired` before interpreting an empty list. Both repair lists support literal case-insensitive `query`, RFC3339 `updatedSince`, `hasMore` and `nextOffset`. Member lists support alias search via `query`.
 
@@ -139,9 +143,9 @@ The following feeds also accept optional numeric `eventId`. Their cursors are sp
 | Event | Requires | Additional filter and payload field |
 | --- | --- | --- |
 | `repair.request_updated` | Event read grant and requester link | `status` on assignment or status changes to owned tickets |
-| `repair.assignment_changed` | Active worker with `repairs:work` | `change` of `gained` or `lost` |
-| `repair.reviewed` | Active assignee with `repairs:work` | `outcome` of `returned` or `closed` |
-| `repair.review_ready` | Active admin with `repairs:review` | Ticket number only. New submission, revised report or each photo added or removed during review |
+| `repair.assignment_changed` | Active member with event read access | `change` of `gained` or `lost` |
+| `repair.reviewed` | Active assignee with event read access | `outcome` of `returned` or `closed` |
+| `repair.review_ready` | Active admin with `events:admin` | Ticket number only. New submission, revised report or each photo added or removed during review |
 
 For the original three events an empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and member IDs as strings, preserving leading zeros. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
 

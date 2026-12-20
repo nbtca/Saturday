@@ -73,11 +73,6 @@ func TestMCPExtensions(t *testing.T) {
 	require.Contains(t, icons[0].Source, "data:image/png;base64,")
 	require.Contains(t, app.Contents[0].Text, icons[0].Source)
 	require.Contains(t, app.Contents[0].Meta["ui"].(object), "csp")
-	list := f.extension(t, token, "events/list", "", object{}, 200)
-	require.Contains(t, list, "result")
-	desc := list["result"].(object)["events"].([]any)[0].(object)
-	require.Equal(t, "repair.created", desc["name"])
-	require.Equal(t, []any{"poll"}, desc["delivery"])
 	for _, name := range []string{"", "wrong"} {
 		mismatch := f.extension(t, token, "events/poll", name, object{"name": "repair.created"}, 400)
 		require.EqualValues(t, -32020, mismatch["error"].(object)["code"])
@@ -95,6 +90,12 @@ func TestMCPExtensions(t *testing.T) {
 
 func testRepairFeed(t *testing.T, f *fixture, db *sql.DB) {
 	token := f.token(t, "alice", jwt.MapClaims{"scope": "events:read"})
+	list := f.extension(t, token, "events/list", "", object{}, 200)
+	require.Contains(t, list, "result")
+	desc := list["result"].(object)["events"].([]any)[0].(object)
+	require.Equal(t, "repair.created", desc["name"])
+	require.Equal(t, []any{"poll"}, desc["delivery"])
+
 	poll := func(cursor any, params object) object {
 		params["name"] = "repair.created"
 		params["cursor"] = cursor
@@ -147,14 +148,6 @@ func TestMCPWebhookDiscovery(t *testing.T) {
 	members := f.token(t, "bob", jwt.MapClaims{"scope": "members:read"})
 	restricted := f.extension(t, members, "server/discover", "", object{}, 200)
 	require.NotContains(t, restricted["result"].(object)["capabilities"], "events")
-	list := f.extension(t, token, "events/list", "", object{}, 200)
-	types := list["result"].(object)["events"].([]any)
-	require.Len(t, types, 4)
-	for i, name := range []string{"repair.created", "repair.assigned", "repair.status_changed", "repair.request_updated"} {
-		desc := types[i].(object)
-		require.Equal(t, name, desc["name"])
-		require.ElementsMatch(t, []any{"webhook", "poll"}, desc["delivery"])
-	}
 	args := object{"name": "repair.created", "delivery": object{"mode": "webhook", "url": "https://127.0.0.1/test", "secret": "whsec_bad"}}
 	f.extension(t, token, "events/subscribe", "repair.created", args, 400)
 	f.extension(t, members, "events/subscribe", "repair.created", args, 404)
@@ -212,6 +205,15 @@ func testWebhookRequests(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 	f := newFixtureWithHooks(t, hooks)
 	token := f.token(t, "alice", jwt.MapClaims{"scope": "events:read"})
+	list := f.extension(t, token, "events/list", "", object{}, 200)
+	types := list["result"].(object)["events"].([]any)
+	require.Len(t, types, 4)
+	for i, name := range []string{"repair.created", "repair.assigned", "repair.status_changed", "repair.request_updated"} {
+		desc := types[i].(object)
+		require.Equal(t, name, desc["name"])
+		require.ElementsMatch(t, []any{"webhook", "poll"}, desc["delivery"])
+	}
+
 	session := f.connect(t, token)
 	profile, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_profile", Arguments: object{}})
 	require.NoError(t, err)

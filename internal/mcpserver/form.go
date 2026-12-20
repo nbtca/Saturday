@@ -49,7 +49,7 @@ type formDraft struct {
 }
 
 func registerIntake(s *mcp.Server) {
-	t := tool("prepare_repair_input", "Open a new request form with a public problem and optional model. To replace private contact details on my open repair, pass only eventId. The requester confirms in the widget. Never ask for contact details in chat.", eventsScope, requestScope)
+	t := tool("prepare_repair_input", "Open a new request form with a public problem and optional model. To replace private contact details on my open repair, pass only eventId. The requester confirms in the widget. Never ask for contact details in chat.", eventsScope, writeScope)
 	t.Meta["ui"] = map[string]any{"resourceUri": formURI}
 	type input struct {
 		ID      int64  `json:"eventId,omitempty"`
@@ -77,7 +77,7 @@ func registerIntake(s *mcp.Server) {
 		}
 		return nil, formDraft{draft: d}, nil
 	})
-	edit := writeTool("update_repair_contact", "Replace private contact details on my open repair using the confirmed form.", requestScope, false)
+	edit := writeTool("update_repair_contact", "Replace private contact details on my open repair using the confirmed form.", writeScope, false)
 	edit.Meta["ui"] = map[string]any{"visibility": []string{"app"}}
 	mcp.AddTool(s, edit, func(ctx context.Context, _ *mcp.CallToolRequest, q contactEdit) (*mcp.CallToolResult, detail, error) {
 		if !q.valid() {
@@ -85,7 +85,7 @@ func registerIntake(s *mcp.Server) {
 		}
 		return apply(ctx, util.Update, q.change, fields{Phone: q.Phone, QQ: q.QQ, Preference: q.Preference})
 	})
-	create := writeTool("create_repair", "File a public repair using the user-confirmed form. Creates a requester profile if needed.", requestScope, false)
+	create := writeTool("create_repair", "File a public repair using the user-confirmed form. Creates a requester profile if needed.", writeScope, false)
 	create.Meta["ui"] = map[string]any{"visibility": []string{"app"}}
 	mcp.AddTool(s, create, func(ctx context.Context, _ *mcp.CallToolRequest, q createInput) (*mcp.CallToolResult, detail, error) {
 		if !validDraft(q.draft) || !q.valid() {
@@ -98,7 +98,7 @@ func validDraft(q draft) bool {
 	return validText(q.Problem, 500) && (q.Model == "" || validText(q.Model, 40))
 }
 func registerContact(s *mcp.Server) {
-	t := tool("get_repair_contact", "Display the preferred callback channel in the private widget for your active assignment. Use only on explicit request.", eventsScope, workScope, contactScope)
+	t := tool("get_repair_contact", "Display the preferred callback channel in the private widget for your active assignment. Use only on explicit request.", eventsScope, contactScope)
 	t.Meta["ui"] = map[string]any{"resourceUri": formURI}
 	type channel struct {
 		Channel string `json:"channel"`

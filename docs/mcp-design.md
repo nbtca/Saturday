@@ -36,22 +36,22 @@ Other endings matter. An open request can be cancelled. A technician can release
 
 ## Repair tool contracts
 
-Every existing-ticket tool takes `eventId`. Additional fields below exclude concurrency and retry metadata. A question mark indicates optional input. Scope names for new operations are proposals. Require event read access alongside these grants.
+Every existing-ticket tool takes `eventId`. Additional fields below exclude concurrency and retry metadata. A question mark indicates optional input. Require `events:read` alongside these grants. Legacy `events:read:all` continues to satisfy the read requirement.
 
 | Tool | Additional inputs | Eligible caller and effect |
 | --- | --- | --- |
-| `create_repair` | problem, contactRef, model? | `repairs:request` · create for the signed-in requester → open |
+| `create_repair` | problem, contactRef, model? | `events:write` · create for the signed-in requester → open |
 | `update_repair` | problem?, model?, contactRef? | Same grant and owner · patch at least one field while open |
 | `cancel_repair` | — | Same grant and owner · open → cancelled |
-| `accept_repair` | — | `repairs:work` · active technician or admin takes open → accepted |
+| `accept_repair` | — | `events:write` · active technician or admin takes open → accepted |
 | `release_repair` | — | Same grant and current assignee · accepted → open |
-| `get_repair_contact` | — | `repairs:contact` · active assignee while accepted or committed, preferred channel only on explicit request |
-| `get_repair_work` | — | `repairs:work` + active assignee or `repairs:review` + active admin · latest submission, size, revision history, feedback, photo metadata and current version |
-| `add_repair_photos`, `remove_repair_photo` | uploadRefs[] or photoId | `repairs:photos` · active assignee or active admin, accepted or committed only |
-| `submit_repair_report` | content, size? | Work grant and assignee · accepted → committed, including resubmission |
-| `revise_repair_report` | content, size? | Work grant and assignee · committed → committed, new revision |
-| `return_repair` | reason | Review grant and active admin · committed → accepted, preserve assignee |
-| `close_repair` | — | Review grant and active admin · committed → closed |
+| `get_repair_contact` | — | `events:contact` · active assignee while accepted or committed, preferred channel only on explicit request |
+| `get_repair_work` | — | `events:write` + active assignee or `events:admin` + active admin · latest submission, size, revision history, feedback, photo metadata and current version |
+| `add_repair_photos`, `remove_repair_photo` | uploadRefs[] or photoId | `events:write` · active assignee or active admin with `events:admin`, accepted or committed only |
+| `submit_repair_report` | content, size? | `events:write` and assignee · accepted → committed, including resubmission |
+| `revise_repair_report` | content, size? | `events:write` and assignee · committed → committed, new revision |
+| `return_repair` | reason | `events:admin` and active admin · committed → accepted, preserve assignee |
+| `close_repair` | — | `events:admin` and active admin · committed → closed |
 
 **Contact and photos.** The [request inputs](../router/input_types.go) require phone and problem. Offer a secure MCP App form or short-lived authenticated Saturday page for phone, optional QQ and preference. A proposed `prepare_repair_input(kind, eventId?)` opens contact or photo entry and returns an opaque handle. Bind it to the caller, purpose and ticket or new draft. On submit, exchange the completed handle server-side, consume once on success and never echo secrets. Allow a text host to resume the same draft after entry. Show contact or private photos in an authenticated view, never in list rows or alert payloads. Use the existing photo validations including 5 MiB per file and 20 per repair. No arbitrary URL imports.
 

@@ -99,7 +99,7 @@ func viewer(ctx context.Context) (model.Identity, error) {
 func registerEvents(s *mcp.Server) {
 	mcp.AddTool(s, tool("list_events", "Find public repairs across all pages by model, problem, status or assignee. Newest first.", eventsScope), listEvents)
 	mcp.AddTool(s, tool("list_my_events", "List my repairs. Choose requested for tickets I filed, assigned for my workload. Never substitute the public queue.", eventsScope), listMine)
-	mcp.AddTool(s, tool("get_event", "Get a repair summary, current version, available actions and watch options. Owners, assigned members and active members with events:read:all also see action timestamps.", eventsScope), getEvent)
+	mcp.AddTool(s, tool("get_event", "Get a repair summary, current version, available actions and watch options. Owners, assignees, authorized admins and active members with legacy events:read:all also see action timestamps.", eventsScope), getEvent)
 }
 
 func (q eventQuery) filter() (repo.EventFilter, error) {
@@ -200,14 +200,14 @@ func getEvent(ctx context.Context, _ *mcp.CallToolRequest, q eventID) (*mcp.Call
 	if access.user.ClientId > 0 && row.ClientId == access.user.ClientId {
 		out.WatchOptions = append(out.WatchOptions, watch{requestUpdated, q})
 	}
-	if access.Work && access.user.Id == row.MemberId {
+	if user.Id != "" && user.Id == row.MemberId {
 		out.WatchOptions = append(out.WatchOptions, watch{reviewed, q}, watch{assignmentChanged, q})
 	}
 	if access.Review {
 		out.WatchOptions = append(out.WatchOptions, watch{reviewReady, q})
 	}
 	readAll := user.Id != "" && slices.Contains(auth.TokenInfoFromContext(ctx).Scopes, allEventsScope)
-	if readAll || service.CanViewEvent(row, user) {
+	if access.Review || readAll || service.CanViewEvent(row, user) {
 		for _, log := range row.Logs {
 			out.History = append(out.History, action{log.Action, log.GmtCreate})
 		}

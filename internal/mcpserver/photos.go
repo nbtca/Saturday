@@ -30,12 +30,19 @@ type removeInput struct {
 	PhotoID int64 `json:"photoId"`
 }
 
-func registerPhotos(s *mcp.Server) {
-	t := tool("manage_repair_photos", "Open private photos for your assignment or admin review. The widget can add or remove photos while accepted or awaiting review.", eventsScope, photoScope)
+func registerPhotos(s *mcp.Server, p permissions) {
+	scope := writeScope
+	if p.admin {
+		scope = adminScope
+	}
+	t := tool("manage_repair_photos", "Open private photos for your assignment or admin review. With events:write the widget can add or remove photos while accepted or awaiting review.", eventsScope, scope)
 	t.Meta["ui"] = map[string]any{"resourceUri": formURI}
 	mcp.AddTool(s, t, showGallery)
+	if !p.write {
+		return
+	}
 	appTool := func(name, description string, destructive bool) *mcp.Tool {
-		t := tool(name, description, eventsScope, photoScope)
+		t := tool(name, description, eventsScope, writeScope)
 		t.Meta["ui"] = map[string]any{"visibility": []string{"app"}}
 		t.Annotations = &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: new(false)}
 		return t
@@ -57,7 +64,7 @@ func registerPhotos(s *mcp.Server) {
 
 func photoAccess(ctx context.Context, q eventID) (access, repo.RepairSnapshot, error) {
 	a, err := myAccess(ctx)
-	if err != nil || !a.Photos {
+	if err != nil || !(a.Photos || a.Review) {
 		return a, repo.RepairSnapshot{}, repo.ErrRepairAccess
 	}
 	r, err := repo.ReadRepair(ctx, q.ID, true)
@@ -67,11 +74,11 @@ func photoAccess(ctx context.Context, q eventID) (access, repo.RepairSnapshot, e
 	return a, r, nil
 }
 func showGallery(ctx context.Context, _ *mcp.CallToolRequest, q eventID) (*mcp.CallToolResult, gallery, error) {
-	_, r, err := photoAccess(ctx, q)
+	a, r, err := photoAccess(ctx, q)
 	if err != nil {
 		return nil, gallery{}, err
 	}
-	g := gallery{q, r.Version, []int64{}, r.Event.Status == util.Accepted || r.Event.Status == util.Committed}
+	g := gallery{q, r.Version, []int64{}, a.Photos && (r.Event.Status == util.Accepted || r.Event.Status == util.Committed)}
 	if err = service.SignPhotos(&r.Event); err != nil {
 		return nil, gallery{}, errors.New("could not open photos. Refresh the gallery")
 	}
@@ -87,8 +94,8 @@ func editPhoto(ctx context.Context, q change, image []byte, id int64) (*mcp.Call
 		return nil, gallery{}, errors.New("refresh the gallery before editing")
 	}
 	a, r, err := photoAccess(ctx, q.eventID)
-	if err != nil {
-		return nil, gallery{}, err
+	if err != nil || !a.Photos {
+		return nil, gallery{}, repo.ErrRepairAccess
 	}
 	info := auth.TokenInfoFromContext(ctx)
 	data, _ := json.Marshal([]any{"photo", q, id, sha256.Sum256(image)})

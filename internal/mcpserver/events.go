@@ -38,15 +38,9 @@ func (h *Webhooks) listTypes(ctx context.Context, _ *mcp.ServerSession, _ *mcp.P
 		delivery = append(delivery, "webhook")
 	}
 	out := &eventTypes{ResultType: "complete"}
-	info := auth.TokenInfoFromContext(ctx)
-	p := grants(info.Scopes)
-	var a access
-	if p.work || p.review {
-		var err error
-		a, err = myAccess(ctx)
-		if err != nil {
-			return nil, feedUnavailable
-		}
+	a, err := myAccess(ctx)
+	if err != nil {
+		return nil, feedUnavailable
 	}
 	for _, d := range []struct {
 		name, description, field string
@@ -56,8 +50,8 @@ func (h *Webhooks) listTypes(ctx context.Context, _ *mcp.ServerSession, _ *mcp.P
 		{assigned, "A repair was assigned or reassigned. Filter by memberId for a specific assignee.", "memberId", map[string]any{"type": "string", "minLength": 1, "maxLength": 10}},
 		{statusChanged, "A repair changed status. Filter by eventId to follow one repair or status for a destination status.", "status", map[string]any{"type": "string", "enum": statuses}},
 		{requestUpdated, "Assignment or status changes on requests I filed. Requires a linked requester profile. Defaults to all my requests.", "status", map[string]any{"type": "string", "enum": statuses}},
-		{assignmentChanged, "Repairs assigned to or released by me.", "change", map[string]any{"type": "string", "enum": []string{"gained", "lost"}}},
-		{reviewed, "Review decisions on my assigned reports.", "outcome", map[string]any{"type": "string", "enum": []string{"returned", "closed"}}},
+		{assignmentChanged, "Repairs assigned to or released by me. Requires active membership.", "change", map[string]any{"type": "string", "enum": []string{"gained", "lost"}}},
+		{reviewed, "Review decisions on my assigned reports. Requires active membership.", "outcome", map[string]any{"type": "string", "enum": []string{"returned", "closed"}}},
 		{reviewReady, "New or revised reports and evidence awaiting admin review. Read get_repair_work before acting.", "", nil},
 	} {
 		if !a.canWatch(d.name) {
@@ -234,8 +228,10 @@ func privateFeed(name string) bool {
 }
 func (a access) canWatch(name string) bool {
 	switch name {
+	case requestUpdated:
+		return a.user.ClientId > 0
 	case assignmentChanged, reviewed:
-		return a.Work
+		return a.user.Id != ""
 	case reviewReady:
 		return a.Review
 	default:
@@ -251,7 +247,7 @@ func bindFeed(ctx context.Context, f *repo.RepairFilter) error {
 	if err != nil {
 		return feedUnavailable
 	}
-	if !a.canWatch(f.Name) || f.Name == requestUpdated && a.user.ClientId == 0 {
+	if !a.canWatch(f.Name) {
 		return invalidSubscription
 	}
 	f.Recipient, err = repo.FeedRecipient(ctx, auth.TokenInfoFromContext(ctx).UserID)
