@@ -108,14 +108,22 @@ func getEvent(condition squirrel.Eq) (model.Event, error) {
 }
 
 type EventFilter struct {
-	Offset   uint64
-	Limit    uint64
-	Status   []string
-	Order    string
-	MemberId string
+	Query        string
+	UpdatedSince string
+	Offset       uint64
+	Limit        uint64
+	Status       []string
+	Order        string
+	MemberId     string
 }
 
 func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squirrel.Eq) squirrel.SelectBuilder {
+	if f.Query != "" {
+		stat = stat.Where("(strpos(lower(e.model),lower(?))>0 OR strpos(lower(e.problem),lower(?))>0)", f.Query, f.Query)
+	}
+	if f.UpdatedSince != "" {
+		stat = stat.Where("e.gmt_modified >= ?::timestamptz", f.UpdatedSince)
+	}
 	if len(f.Status) > 0 {
 		stat = stat.Where(squirrel.Eq{"e.status": f.Status})
 	}
@@ -202,6 +210,18 @@ func UpdateEventSize(eventId int64, size string) error {
 }
 
 func UpdateEvent(event *model.Event, eventLog *model.EventLog) error {
+	tx, err := db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = updateEventTx(tx, event, eventLog); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func updateEventTx(tx *sqlx.Tx, event *model.Event, eventLog *model.EventLog) error {
 	builder := sq.Update("event").
 		Set("status", event.Status).
 		Set("gmt_modified", squirrel.Expr("now()")).
@@ -224,18 +244,13 @@ func UpdateEvent(event *model.Event, eventLog *model.EventLog) error {
 	if err != nil {
 		return err
 	}
-	tx, err := db.Beginx()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	if err = tx.QueryRow(query, args...).Scan(&event.GmtModified); err != nil {
 		return err
 	}
 	if err = insertEventLog(tx, event, eventLog); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func CreateEvent(event *model.Event, log *model.EventLog) error {
@@ -244,7 +259,14 @@ func CreateEvent(event *model.Event, log *model.EventLog) error {
 		return err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRow(`INSERT INTO event(requester_id,model,phone,qq,contact_preference,problem,assignee_id,closer_id,status,gmt_create,gmt_modified)
+	if err = createEventTx(tx, event, log); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func createEventTx(tx *sqlx.Tx, event *model.Event, log *model.EventLog) error {
+	err := tx.QueryRow(`INSERT INTO event(requester_id,model,phone,qq,contact_preference,problem,assignee_id,closer_id,status,gmt_create,gmt_modified)
  VALUES((SELECT user_id FROM client_profile WHERE client_id=$1),$2,$3,$4,$5,$6,member_uuid($7),member_uuid($8),$9,now(),now()) RETURNING id,number,gmt_create,gmt_modified`,
 		event.ClientId, event.Model, event.Phone, event.QQ, event.ContactPreference, event.Problem, event.MemberId, event.ClosedBy, event.Status).
 		Scan(&event.ID, &event.Number, &event.GmtCreate, &event.GmtModified)
@@ -255,7 +277,7 @@ func CreateEvent(event *model.Event, log *model.EventLog) error {
 	if err = insertEventLog(tx, event, log); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func insertEventLog(tx *sqlx.Tx, event *model.Event, log *model.EventLog) error {

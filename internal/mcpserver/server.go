@@ -1,4 +1,4 @@
-// Package mcpserver exposes the read-only Saturday tools over Streamable HTTP.
+// Package mcpserver exposes the Saturday tools over Streamable HTTP.
 package mcpserver
 
 import (
@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -20,10 +21,12 @@ import (
 )
 
 const (
-	metadataPath   = "/.well-known/oauth-protected-resource"
-	eventsScope    = "events:read"
-	allEventsScope = "events:read:all"
-	membersScope   = "members:read"
+	metadataPath = "/.well-known/oauth-protected-resource"
+	eventsScope  = "events:read"
+	writeScope   = "events:write"
+	adminScope   = "events:admin"
+	contactScope = "events:contact"
+	membersScope = "members:read"
 )
 
 func validOrigin(raw string) bool {
@@ -43,48 +46,55 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 	r.Handle(metadataPath, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               origin,
 		AuthorizationServers:   []string{issuer},
-		ScopesSupported:        []string{eventsScope, allEventsScope, membersScope},
+		ScopesSupported:        []string{eventsScope, writeScope, adminScope, contactScope, membersScope},
 		BearerMethodsSupported: []string{"header"},
 	}))
-	// Build the schemas once. Each request sees only its authorized tools.
-	servers := map[permissions]*mcp.Server{}
-	for _, p := range []permissions{{events: true}, {members: true}, {events: true, members: true}} {
+	// Cache by bounded grant combinations, never by principal or raw scope strings.
+	var mu sync.Mutex
+	servers := map[permissions]http.Handler{}
+	serverFor := func(p permissions) (http.Handler, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if s := servers[p]; s != nil {
+			return s, nil
+		}
 		caps := &mcp.ServerCapabilities{}
 		if p.events {
 			caps.AddExtension("io.modelcontextprotocol/events", nil)
 		}
 		s := mcp.NewServer(&mcp.Implementation{
-			Name: "saturday", Version: "1.2.0",
+			Name: "saturday", Version: "1.3.0",
 			Icons: []mcp.Icon{{Source: iconURI, MIMEType: "image/png", Sizes: []string{"64x64"}}},
 		}, &mcp.ServerOptions{Capabilities: caps})
 		registerProfile(s)
 		if p.events {
 			registerEvents(s)
+			registerRepairs(s, p, origin)
 			registerApp(s, origin)
 			if err := mcp.AddReceivingCustomMethod(s, "events/list", hooks.listTypes); err != nil {
-				return err
+				return nil, err
 			}
 			if err := mcp.AddReceivingCustomMethod(s, "events/poll", poll); err != nil {
-				return err
+				return nil, err
 			}
 			if hooks != nil {
 				if err := mcp.AddReceivingCustomMethod(s, "events/subscribe", hooks.subscribe); err != nil {
-					return err
+					return nil, err
 				}
 				if err := mcp.AddReceivingCustomMethod(s, "events/unsubscribe", hooks.unsubscribe); err != nil {
-					return err
+					return nil, err
 				}
 			}
 		}
 		if p.members {
 			registerMembers(s)
 		}
-		servers[p] = s
+		transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
+			&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 7 << 20})
+		servers[p] = transport
+		return transport, nil
 	}
-	transport := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		return servers[grants(auth.TokenInfoFromContext(r.Context()).Scopes)]
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	// Clients may otherwise request every advertised scope, including read-all.
+	// Clients may otherwise request every advertised scope, including write and admin.
 	challenge := `resource_metadata="` + origin + metadataPath + `", scope="` + eventsScope + " " + membersScope + `"`
 	requireToken := auth.RequireBearerToken(verifier(issuer, origin), &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: origin + metadataPath,
@@ -94,6 +104,21 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 		if p == (permissions{}) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", `+challenge)
 			http.Error(w, "missing MCP read scope", http.StatusForbidden)
+			return
+		}
+		// Only cache the effective tool set. Account links stay request-local.
+		if p.write || p.admin || p.contact {
+			a, err := myAccess(r.Context())
+			if err != nil {
+				http.Error(w, "repair access unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			p.work, p.admin, p.contact = a.Work, a.Review, a.Contact
+			r = r.WithContext(context.WithValue(r.Context(), accessKey{}, a))
+		}
+		transport, err := serverFor(p)
+		if err != nil {
+			http.Error(w, "MCP server unavailable", http.StatusInternalServerError)
 			return
 		}
 		serveEvents(w, r, transport, p.events && hooks != nil)
@@ -122,12 +147,16 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 	return nil
 }
 
-type permissions struct{ events, members bool }
+type permissions struct{ events, members, write, work, admin, contact bool }
 
 func grants(scopes []string) permissions {
+	events := slices.Contains(scopes, eventsScope)
 	return permissions{
-		events:  slices.Contains(scopes, eventsScope) || slices.Contains(scopes, allEventsScope),
+		events:  events,
 		members: slices.Contains(scopes, membersScope),
+		write:   events && slices.Contains(scopes, writeScope),
+		admin:   events && slices.Contains(scopes, adminScope),
+		contact: events && slices.Contains(scopes, contactScope),
 	}
 }
 

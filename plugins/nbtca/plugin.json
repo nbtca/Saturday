@@ -1,15 +1,15 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "nbtca",
-  "version": "1.1.0",
-  "description": "Browse NBTCA repairs, check your requests or assignments, find repair members, and monitor repair updates.",
+  "version": "1.2.0",
+  "description": "Find and track NBTCA repairs, file requests, manage assignments and review work with the appropriate permissions.",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "NBTCA",
         "composerIcon": "./assets/icon.png",
         "logo": "./assets/CA-logo.png",
-        "shortDescription": "Check repairs and find NBTCA repair members",
+        "shortDescription": "File, manage and follow NBTCA repairs",
         "defaultPrompt": ["Show my repairs", "List open repair requests", "Notify me when a new repair is created"]
       }
     }

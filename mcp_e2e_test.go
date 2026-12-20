@@ -67,7 +67,7 @@ func TestMCPPostgres(t *testing.T) {
 		return string(out)
 	}
 	alice, bob := f.authorize(t, "alice"), connect("bob")
-	alex, kim := connect("alex"), f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
+	alex, kim := connect("alex"), f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read events:admin"}))
 	require.Equal(t, call(alice, "get_profile", args{}), call(connect("alice"), "get_profile", args{}))
 	for _, s := range []*mcp.ClientSession{alex, alice} {
 		mine := call(s, "list_my_events", args{})
@@ -75,19 +75,24 @@ func TestMCPPostgres(t *testing.T) {
 		require.NotContains(t, mine, "Tablet")
 	}
 	require.Contains(t, call(bob, "list_my_events", args{}), "Tablet")
-	require.JSONEq(t, `{"events":[]}`, call(connect("unlinked"), "list_my_events", args{}))
+	require.JSONEq(t, `{"events":[],"linkRequired":true,"hasMore":false}`, call(connect("unlinked"), "list_my_events", args{}))
 	for _, s := range []*mcp.ClientSession{alex, kim, alice} {
 		require.Contains(t, call(s, "get_event", args{"eventId": 1}), "history")
 	}
 	require.NotContains(t, call(bob, "get_event", args{"eventId": 1}), "history")
 	// Local admins and legacy role claims cannot elevate a basic grant.
 	legacy := f.connect(t, f.token(t, "kim", jwt.MapClaims{"saturday_roles": []string{"Repair Admin"}}))
-	unlinked := f.connect(t, f.token(t, "unlinked", jwt.MapClaims{"scope": "events:read:all"}))
+	unlinked := f.connect(t, f.token(t, "unlinked", jwt.MapClaims{"scope": "events:read events:admin"}))
 	for _, session := range []*mcp.ClientSession{connect("kim"), legacy, unlinked} {
 		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
 	}
 	filtered := call(alex, "list_events", args{"status": "accepted", "memberId": "1000000001"})
 	require.Contains(t, filtered, "Laptop")
+	require.Contains(t, filtered, `"memberId":"1000000001"`)
+	require.Contains(t, call(alice, "get_member", args{"memberId": "1000000001"}), `"memberId":"1000000001"`)
+	for _, name := range []string{"get_profile", "get_my_access"} {
+		require.NotContains(t, call(alex, name, args{}), `"memberId"`)
+	}
 	require.NotContains(t, filtered, "Tablet")
 	page := call(bob, "list_events", args{"limit": 1, "offset": 1})
 	require.Contains(t, page, "Laptop")
@@ -110,7 +115,7 @@ func TestMCPPostgres(t *testing.T) {
 	_, err = db.Exec("UPDATE user_role SET role_id = 0 WHERE user_id IN (SELECT id FROM users WHERE logto_id IN ('alex','kim'))")
 	require.NoError(t, err)
 	for _, session := range []*mcp.ClientSession{alex, kim} {
-		require.JSONEq(t, `{"events":[]}`, call(session, "list_my_events", args{}))
+		require.JSONEq(t, `{"events":[],"linkRequired":true,"hasMore":false}`, call(session, "list_my_events", args{}))
 		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
 	}
 	// Duplicate links are rejected at write time.
@@ -122,6 +127,7 @@ func TestMCPPostgres(t *testing.T) {
 	testRepairFeed(t, f, db)
 	testRepairTransitions(t, f, db)
 	testWebhookRequests(t, db)
+	t.Run("repair workflow", func(t *testing.T) { testRepairWorkflow(t, f, db) })
 	t.Run("HTTP ticket identifiers", func(t *testing.T) {
 		var id string
 		require.NoError(t, db.QueryRow("SELECT id FROM event WHERE number=1").Scan(&id))

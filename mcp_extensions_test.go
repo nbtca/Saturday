@@ -54,7 +54,7 @@ func TestMCPExtensions(t *testing.T) {
 	require.NoError(t, err)
 	for _, tool := range tools.Tools {
 		require.Contains(t, tool.Meta, "securitySchemes")
-		if tool.Name == "get_event" || tool.Name == "get_profile" {
+		if tool.Name == "get_my_access" || tool.Name == "get_event" || tool.Name == "get_profile" {
 			require.NotContains(t, tool.Meta, "ui")
 			continue
 		}
@@ -73,11 +73,6 @@ func TestMCPExtensions(t *testing.T) {
 	require.Contains(t, icons[0].Source, "data:image/png;base64,")
 	require.Contains(t, app.Contents[0].Text, icons[0].Source)
 	require.Contains(t, app.Contents[0].Meta["ui"].(object), "csp")
-	list := f.extension(t, token, "events/list", "", object{}, 200)
-	require.Contains(t, list, "result")
-	desc := list["result"].(object)["events"].([]any)[0].(object)
-	require.Equal(t, "repair.created", desc["name"])
-	require.Equal(t, []any{"poll"}, desc["delivery"])
 	for _, name := range []string{"", "wrong"} {
 		mismatch := f.extension(t, token, "events/poll", name, object{"name": "repair.created"}, 400)
 		require.EqualValues(t, -32020, mismatch["error"].(object)["code"])
@@ -95,6 +90,12 @@ func TestMCPExtensions(t *testing.T) {
 
 func testRepairFeed(t *testing.T, f *fixture, db *sql.DB) {
 	token := f.token(t, "alice", jwt.MapClaims{"scope": "events:read"})
+	list := f.extension(t, token, "events/list", "", object{}, 200)
+	require.Contains(t, list, "result")
+	desc := list["result"].(object)["events"].([]any)[0].(object)
+	require.Equal(t, "repair.created", desc["name"])
+	require.Equal(t, []any{"poll"}, desc["delivery"])
+
 	poll := func(cursor any, params object) object {
 		params["name"] = "repair.created"
 		params["cursor"] = cursor
@@ -147,14 +148,6 @@ func TestMCPWebhookDiscovery(t *testing.T) {
 	members := f.token(t, "bob", jwt.MapClaims{"scope": "members:read"})
 	restricted := f.extension(t, members, "server/discover", "", object{}, 200)
 	require.NotContains(t, restricted["result"].(object)["capabilities"], "events")
-	list := f.extension(t, token, "events/list", "", object{}, 200)
-	types := list["result"].(object)["events"].([]any)
-	require.Len(t, types, 3)
-	for i, name := range []string{"repair.created", "repair.assigned", "repair.status_changed"} {
-		desc := types[i].(object)
-		require.Equal(t, name, desc["name"])
-		require.ElementsMatch(t, []any{"webhook", "poll"}, desc["delivery"])
-	}
 	args := object{"name": "repair.created", "delivery": object{"mode": "webhook", "url": "https://127.0.0.1/test", "secret": "whsec_bad"}}
 	f.extension(t, token, "events/subscribe", "repair.created", args, 400)
 	f.extension(t, members, "events/subscribe", "repair.created", args, 404)
@@ -176,7 +169,7 @@ func TestMCPWebhookDiscovery(t *testing.T) {
 }
 
 func testRepairTransitions(t *testing.T, f *fixture, db *sql.DB) {
-	token := f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"})
+	token := f.token(t, "kim", jwt.MapClaims{"scope": "events:read"})
 	poll := func(name string, cursor any, args object) object {
 		out := f.extension(t, token, "events/poll", name, object{"name": name, "cursor": cursor, "arguments": args}, 200)
 		require.Contains(t, out, "result")
@@ -212,6 +205,15 @@ func testWebhookRequests(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 	f := newFixtureWithHooks(t, hooks)
 	token := f.token(t, "alice", jwt.MapClaims{"scope": "events:read"})
+	list := f.extension(t, token, "events/list", "", object{}, 200)
+	types := list["result"].(object)["events"].([]any)
+	require.Len(t, types, 4)
+	for i, name := range []string{"repair.created", "repair.assigned", "repair.status_changed", "repair.request_updated"} {
+		desc := types[i].(object)
+		require.Equal(t, name, desc["name"])
+		require.ElementsMatch(t, []any{"webhook", "poll"}, desc["delivery"])
+	}
+
 	session := f.connect(t, token)
 	profile, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_profile", Arguments: object{}})
 	require.NoError(t, err)
@@ -264,7 +266,14 @@ func testWebhookRequests(t *testing.T, db *sql.DB) {
 	require.Equal(t, "complete", result["resultType"])
 	again := f.extension(t, token, "events/subscribe", name, args, 200)
 	require.Equal(t, result["id"], again["result"].(object)["id"])
+	private := object{"name": "repair.request_updated", "arguments": object{}, "delivery": destination}
+	watch := f.extension(t, token, "events/subscribe", "repair.request_updated", private, 200)
+	require.Contains(t, watch, "result")
+	var bound bool
+	require.NoError(t, db.QueryRow("SELECT recipient<>'' FROM repair_subscription WHERE id=$1", watch["result"].(object)["id"]).Scan(&bound))
+	require.True(t, bound)
 	delete(destination, "secret")
+	f.extension(t, token, "events/unsubscribe", "repair.request_updated", private, 200)
 	out = f.extension(t, token, "events/unsubscribe", name, args, 200)
 	require.Contains(t, out, "result")
 	_, err = db.Exec("DELETE FROM repair_subscription WHERE id='fixture'")

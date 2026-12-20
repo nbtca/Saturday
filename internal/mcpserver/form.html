@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  />
+  <title>Repair request</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 15px/1.5 system-ui;
+    }
+    body {
+      margin: 16px;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 0;
+    }
+    input,
+    textarea,
+    select,
+    button {
+      font: inherit;
+      display: block;
+      width: 100%;
+      padding: 9px 12px;
+      box-sizing: border-box;
+      border-radius: 8px;
+      border: 1px solid #8888;
+      margin: 4px 0 12px;
+    }
+    button {
+      background: #086554;
+      color: white;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+    }
+    p {
+      overflow-wrap: anywhere;
+    }
+  </style>
+  <h2>Repair request</h2>
+  <section hidden></section>
+  <form hidden>
+    <div id="public">
+      <p>
+        The model and issue are public and may appear on GitHub. Keep personal
+        information out of both fields.
+      </p>
+      <label>Device model<input name="model" maxlength="40" /></label>
+      <label
+        >Issue<textarea
+          name="problem"
+          required
+          maxlength="500"
+          rows="3"
+        ></textarea>
+      </label>
+    </div>
+    <label
+      >Private callback number<input
+        name="phone"
+        type="tel"
+        required
+        pattern="[0-9]{5,11}"
+        autocomplete="tel"
+    /></label>
+    <label
+      >QQ (optional)<input name="qq" inputmode="numeric" pattern="[0-9]{5,20}"
+    /></label>
+    <label
+      >Contact me by<select name="contactPreference">
+        <option value="phone">Phone</option>
+        <option value="qq">QQ</option>
+      </select></label
+    >
+    <small
+      >Submitting creates a requester profile if needed and may send
+      notifications.</small
+    >
+    <button>Submit repair</button>
+  </form>
+  <p role="status">Connecting…</p>
+  <script>
+    const form = document.querySelector("form"),
+      statusLine = document.querySelector("[role=status]"),
+      button = document.querySelector("button");
+    const send = (msg) => parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+    let requestId,
+      pending = false,
+      editing;
+    form.elements.contactPreference.onchange = () => {
+      form.elements.qq.required =
+        form.elements.contactPreference.value === "qq";
+    };
+    const gallery = document.querySelector("section");
+    function showGallery(result) {
+      const { eventId, version, photoIds, editable } = result.structuredContent;
+      gallery.hidden = false;
+      gallery.replaceChildren();
+      document.querySelector("h2").textContent =
+        "Repair #" + eventId + " · Photos";
+      statusLine.textContent = photoIds.length + " of 20 photos";
+      function change(name, extra) {
+        if (pending) return;
+        pending = true;
+        for (const el of gallery.querySelectorAll("button,input"))
+          el.disabled = true;
+        statusLine.textContent = "Saving…";
+        send({
+          id: 3,
+          method: "tools/call",
+          params: {
+            name,
+            arguments: {
+              eventId,
+              expectedVersion: version,
+              requestId: crypto.randomUUID(),
+              ...extra,
+            },
+          },
+        });
+      }
+      photoIds.forEach((photoId, i) => {
+        const img = document.createElement("img");
+        img.alt = "Repair photo #" + photoId;
+        img.style.maxWidth = "100%";
+        img.referrerPolicy = "no-referrer";
+        if (result._meta?.urls?.[i]) img.src = result._meta.urls[i];
+        gallery.append(img);
+        if (!editable) return;
+        const remove = document.createElement("button");
+        remove.textContent = "Remove #" + photoId;
+        remove.onclick = () => {
+          remove.textContent = "Confirm permanent removal of #" + photoId;
+          remove.onclick = () => change("remove_repair_photo", { photoId });
+        };
+        gallery.append(remove);
+      });
+      if (!editable || photoIds.length >= 20) return;
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/jpeg,image/webp";
+      const add = document.createElement("button");
+      add.textContent = "Upload selected photo";
+      add.disabled = true;
+      input.onchange = () => {
+        add.disabled = !input.files.length;
+      };
+      add.onclick = () => {
+        const file = input.files[0];
+        if (!file || file.size > 5 * 1024 * 1024) {
+          statusLine.textContent = "Choose a JPEG or WebP up to 5 MiB.";
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () =>
+          change("add_repair_photo", { image: reader.result.split(",")[1] });
+        reader.readAsDataURL(file);
+      };
+      gallery.append(input, add);
+    }
+    form.oninput = () => {
+      if (!pending) requestId = null;
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (pending) return;
+      requestId ??= crypto.randomUUID();
+      const args = { ...Object.fromEntries(new FormData(form)), requestId };
+      if (editing) {
+        delete args.problem;
+        delete args.model;
+        args.eventId = editing.eventId;
+        args.expectedVersion = editing.version;
+      }
+      pending = true;
+      for (const field of form.elements) field.disabled = true;
+      statusLine.textContent = "Submitting…";
+      send({
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: editing ? "update_repair_contact" : "create_repair",
+          arguments: args,
+        },
+      });
+    };
+    addEventListener("message", ({ source, data }) => {
+      if (source !== parent || data?.jsonrpc !== "2.0") return;
+      if (data.id === 1 && data.result) {
+        send({ method: "ui/notifications/initialized", params: {} });
+        new ResizeObserver(() =>
+          send({
+            method: "ui/notifications/size-changed",
+            params: { height: document.body.offsetHeight + 32 },
+          }),
+        ).observe(document.body);
+      }
+      if (data.method === "ui/notifications/tool-result") {
+        const r = data.params,
+          v = r?.structuredContent;
+        if (v?.photoIds) {
+          showGallery(r);
+        } else if (v?.channel) {
+          form.hidden = true;
+          document.querySelector("h2").textContent = "Requester contact";
+          statusLine.textContent =
+            v.channel + " · " + (r._meta?.contact || "Unavailable");
+        } else if (v?.eventId && v?.version && !pending) {
+          editing = v;
+          document.querySelector("h2").textContent =
+            "Replace contact details · #" + v.eventId;
+          document.querySelector("#public").hidden = true;
+          form.elements.problem.required = false;
+          document.querySelector("small").textContent =
+            "These details replace your previous phone and QQ. Leave QQ blank to clear it.";
+          button.textContent = "Save contact details";
+          form.hidden = false;
+          statusLine.textContent = "";
+        } else if (v?.problem && !pending) {
+          form.elements.model.value = v.model || "";
+          form.elements.problem.value = v.problem;
+          form.hidden = false;
+          statusLine.textContent = "";
+        }
+      }
+      if (data.id === 3 && pending) {
+        pending = false;
+        if (data.result?.structuredContent?.photoIds) showGallery(data.result);
+        else
+          statusLine.textContent =
+            data.result?.content?.[0]?.text ||
+            "Photo change unconfirmed. Reopen the gallery.";
+      }
+      if (data.id === 2 && pending) {
+        pending = false;
+        const id = data.result?.structuredContent?.event?.eventId;
+        if (id) {
+          form.reset();
+          form.hidden = true;
+          statusLine.textContent = editing
+            ? "Updated contact details for #" + id
+            : "Filed repair #" + id + ". You can follow its status in chat.";
+        } else {
+          for (const field of form.elements) field.disabled = false;
+          statusLine.textContent =
+            data.result?.content?.[0]?.text ||
+            "Submission unconfirmed. Retry without editing to avoid duplicates.";
+        }
+      }
+    });
+    send({
+      id: 1,
+      method: "ui/initialize",
+      params: {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "nbtca-intake", version: "1.0.0" },
+        appCapabilities: {},
+      },
+    });
+  </script>
+</html>

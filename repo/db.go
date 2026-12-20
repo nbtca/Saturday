@@ -39,7 +39,6 @@ func (h *Hooks) After(ctx context.Context, query string, args ...interface{}) (c
 	begin := ctx.Value("begin").(time.Time)
 	util.Logger.WithFields(logrus.Fields{
 		"query":   query,
-		"args":    args,
 		"elapsed": time.Since(begin),
 		"id":      ctx.Value("uuid"),
 	}).Debug("SQL executed")

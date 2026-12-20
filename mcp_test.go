@@ -103,6 +103,8 @@ func TestMCPAuth(t *testing.T) {
 		check(f.token(t, "client", invalid), "", 401)
 	}
 	check(f.token(t, "client", jwt.MapClaims{"scope": "other"}), "", 403)
+	check(f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}), "", 403)
+	check(f.token(t, "client", jwt.MapClaims{"scope": "events:write events:admin events:contact"}), "", 403)
 	other := *f
 	_, other.key, _ = ed25519.GenerateKey(rand.Reader)
 	check(other.token(t, "client", nil), "", 401)
@@ -128,13 +130,7 @@ func TestMCPScopes(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&metadata))
 	require.Equal(t, f.origin, metadata.Resource)
-	require.ElementsMatch(t, []string{"events:read", "events:read:all", "members:read"}, metadata.Scopes)
-	elevated := f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
-	list, err := elevated.ListTools(t.Context(), nil)
-	require.NoError(t, err)
-	require.Len(t, list.Tools, 4)
-	_, err = elevated.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
-	require.Error(t, err)
+	require.ElementsMatch(t, []string{"events:read", "events:write", "events:admin", "events:contact", "members:read"}, metadata.Scopes)
 	s := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "members:read"}))
 	tools, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
@@ -144,7 +140,7 @@ func TestMCPScopes(t *testing.T) {
 	events := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "events:read"}))
 	tools, err = events.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 4)
+	require.Len(t, tools.Tools, 5)
 	_, err = events.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
 	require.Error(t, err)
 }
@@ -217,7 +213,7 @@ func TestMCPCIMD(t *testing.T) {
 		names = append(names, tool.Name)
 		require.True(t, tool.Annotations.ReadOnlyHint)
 	}
-	require.ElementsMatch(t, []string{"get_profile", "list_events", "list_my_events", "get_event", "list_members", "get_member"}, names)
+	require.ElementsMatch(t, []string{"get_profile", "get_my_access", "list_events", "list_my_events", "get_event", "list_members", "get_member"}, names)
 }
 
 func TestMCPProfile(t *testing.T) {

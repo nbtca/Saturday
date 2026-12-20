@@ -1,4 +1,4 @@
-# Read-only MCP access
+# Saturday MCP access and repair workflows
 
 Saturday can serve a stateless Streamable HTTP endpoint at `/mcp`. Both the endpoint and its discovery document are disabled by default. The existing REST clients need no configuration changes.
 
@@ -10,19 +10,23 @@ The official Go MCP client v1.9.1 connects over HTTP to the Saturday router. It 
 
 ## Configure Logto before enabling Saturday
 
-1. Use the existing API resource `https://api.nbtca.space` (no trailing slash). Create or reuse three API permissions and assign them to user roles.
+1. Use the existing API resource `https://api.nbtca.space` (no trailing slash). Configure the following five permissions. Existing installations with the original read permissions only need to add `events:write`, `events:admin` and `events:contact` for the full workflow.
 
    | Permission | Suggested roles | Access |
    | --- | --- | --- |
    | `events:read` | Client, Repair Member, Repair Admin | Public summaries, personal list and history for owned or actively assigned repairs |
-   | `events:read:all` | Repair Admin only | Includes event reads and adds history across repairs for an active linked member |
+   | `events:write` | Client, Repair Member, Repair Admin | Own requests plus technician actions and photo edits where authorized |
+   | `events:admin` | Repair Admin | Cross-repair history, work and photo review, return and approval, review alerts |
+   | `events:contact` | Repair Member, Repair Admin | Preferred contact for the caller’s current active assignment |
    | `members:read` | Client, Repair Member, Repair Admin | Public directory |
+
+   Repair tools require `events:read`. Reauthorize older integrations with this scope. For cross-repair history, grant `events:admin` only to trusted reviewers because it also permits decisions.
 
    REST and MCP share an audience. Any valid token for this API with one of these permissions can use the corresponding MCP tools, regardless of which app obtained it. Review existing grants for these scope names before enabling MCP.
 
    Saturday checks the space-separated `scope` claim. Role names are managed in Logto. Keep these scopes off machine-to-machine roles. Saturday trusts the issuer to restrict them to users. It verifies the signature, expiration, issuer, subject and sole audience. Use short token lifetimes because grants persist until expiry.
 
-2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. For elevated access, allow `events:read:all` on a trusted registered app and explicitly request it. Discovery advertises all three scopes. The initial Bearer challenge suggests the two basic scopes.
+2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. Allow additional scopes only on trusted registered apps and request them explicitly. The initial Bearer challenge suggests the two basic scopes.
 3. For a client without CIMD, register a public third-party application with the client's exact callback URL, authorization code flow and PKCE. Grant the appropriate scopes and enter that client ID in the MCP client.
 4. Set the following Saturday environment variables and restart the API. Replace the example issuer host. The origin is the external API origin without a path. HTTP is allowed only on loopback.
 
@@ -40,7 +44,7 @@ Forward the Authorization header and both paths below through the reverse proxy.
 
 Check active memberships in Saturday before deploying. With `events:read`, a linked local member or admin can view assigned history even if their identity-provider role has changed. Deactivate the local membership when removing assignment access.
 
-Configure the scopes first and deploy the new server to all instances before removing the MCP-specific `saturday_roles` logic from Logto. Preserve unrelated custom claims. Existing tokens with only basic scopes lose cross-repair history access. Reauthorize trusted admin clients with `events:read:all` to restore it.
+Configure the scopes first and deploy the new server to all instances before removing the MCP-specific `saturday_roles` logic from Logto. Preserve unrelated custom claims. Existing tokens with only basic scopes lose cross-repair history access. Use `events:read` with `events:admin` for trusted reviewers who need decision authority.
 
 ## Verify browser sign-in on a staging tenant
 
@@ -53,18 +57,46 @@ curl -i -X POST "$MCP_ORIGIN/mcp"
 claude mcp add --transport http saturday "$MCP_ORIGIN/mcp"
 ```
 
-Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and verify no tools can run. Reconnect, verify the client host on the consent page and approve read access. Ask for your assigned repairs and compare the IDs with Saturday. Record the Logto and client versions when validating a deployment. Repeat with a client account and an events-only grant. The member tools should then be absent. Verify that an admin with only basic scopes cannot see an unrelated repair’s history. Reauthorize with the elevated scope and verify that history appears.
+Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and verify no tools can run. Reconnect, verify the client host on the consent page and approve read access. Ask for your assigned repairs and compare the IDs with Saturday. Record the Logto and client versions when validating a deployment. Repeat with a client account and an events-only grant. The member tools should then be absent. Verify that an admin with only basic scopes cannot see an unrelated repair’s history. Reauthorize a local admin with both `events:read` and `events:admin` and verify that history appears.
 
 | Scope | Tool | Result |
 | --- | --- | --- |
 | Any MCP read scope | `get_profile` | Current connected account ID and available display labels. Takes `{}` |
 | `events:read` | `list_events` | Public summaries, newest ID first, optional `status` and `memberId` |
 | `events:read` | `list_my_events` | Assigned repairs for members and admins, own requests for clients, optional `status` |
-| `events:read` | `get_event` | Public summary by `eventId`. Owners and active assignees also see action names and timestamps |
-| `events:read:all` | All three event tools | Same lists. Active linked members also see action names and timestamps on any repair |
+| `events:read` | `get_event` | Public summary by `eventId`. Owners, active assignees and active admins with `events:admin` also see action names and timestamps |
 | `members:read` | `list_members`, `get_member` | Public ID, alias and role. Look up a single member by `memberId` |
 
+The JSON field `memberId` is the student number as a string. Preserve leading zeros. Directory results include it for each member. Repair summaries include it only for the assigned technician. Neither `get_profile` nor `get_my_access` returns the caller’s student number.
+
 Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1000000). Active members see assignments first, even if they also have a client account. Otherwise the personal list shows owned requests or an empty list if unlinked. Duplicate account links block personal and detail lookups. Reads never provision accounts. Contact fields, client IDs, raw logs and photos are excluded. Treat repair descriptions and aliases as untrusted text that may contain personal information.
+
+## Opt in to repair workflows
+
+Apply migration 000015 before serving these tools. All API instances must use the migrated schema. Back up the database before rolling back. Rollback removes revision counters, retry receipts, private feedback and the new subscription history. Existing public filters continue to work. Stop new servers before running the down migration.
+
+Keep the initial challenge read-only. Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read`. Tool discovery combines grants with current local membership. Ownership, assignment and state are checked for each ticket. A scope alone never grants an admin role.
+
+| Additional permission | Tools | Access |
+| --- | --- | --- |
+| None | `get_my_access` | Personal views and effective capabilities. The profile tool remains unchanged. |
+| `events:write` | `prepare_repair_input`, widget actions `create_repair` and `update_repair_contact`, `update_repair`, `cancel_repair` | Submit for yourself. Submission creates a client profile if needed. Edit the model or problem and cancel only your own open requests. |
+| `events:write` | `accept_repair`, `release_repair`, `submit_repair_report`, `get_repair_work` | Active members and admins claim open tickets. Only the current assignee can release accepted work, submit or revise it. |
+| `events:admin` | `get_repair_work`, `return_repair`, `close_repair` | Active admins can review reports and return or close committed work. Private feedback is separate from the GitHub and public action logs. |
+| `events:contact` | `get_repair_contact` | Preferred contact for the current assignee while accepted or committed. |
+| `events:write` for edits | `manage_repair_photos`, widget actions `add_repair_photo`, `remove_repair_photo` | Assignees with write access and admins with `events:admin` can view photos. Admins also need `events:write` for edits. Edit only accepted or committed repairs. JPEG/WebP up to 5 MiB each and 20 per repair. |
+
+Use `list_my_events` with `view=requested` or `view=assigned` to select either relationship explicitly. Without a view the member-first default remains. Check `linkRequired` before interpreting an empty list. Both repair lists support literal case-insensitive `query`, RFC3339 `updatedSince`, `hasMore` and `nextOffset`. Member lists support alias search via `query`.
+
+Use a compatible MCP Apps host for new intake, contact display and photos. The form collects the callback phone, optional QQ and contact preference on submission. Pass only `eventId` to `prepare_repair_input` to replace these on an owned open request. Widget-only tool inputs pass through the host. The host receives private contact data and signed image URLs in result metadata, outside model-facing text and structured content. Use a trusted host and keep request and result bodies out of logs. Configure existing Aliyun OSS credentials for photos. Allow up to 7 MiB MCP request bodies at the reverse proxy for a single encoded 5 MiB image.
+
+Read `get_event` for available actions, subscription options and the current version. For a review decision use the exact `get_repair_work` version reviewed. Include a new lowercase UUID per operation. For example, to submit two hours of work after confirmation, call `submit_repair_report` with the following arguments.
+
+```json
+{"eventId":42,"expectedVersion":7,"requestId":"18c0603a-563d-4f32-9317-27a5bbed3016","mode":"submit","content":"Replaced the charging jack and verified charging.","size":"m"}
+```
+
+Use `mode=revise` for a replacement report while committed. A return requires `reason` and preserves the assignee. On a conflict, refresh and review the new state. Retry an uncertain response with identical inputs and request ID. A replay returns current detail with `replayed=true`. A successful write confirms database persistence. GitHub, mail and NSQ delivery are best effort when configured. Public fields and report text may appear externally. Keep sensitive information out of them.
 
 ## Connected account identity
 
@@ -95,11 +127,11 @@ Repository installation is separate from public directory submission. For a publ
 
 ### Repair list UI
 
-Both repair list tools link to `ui://nbtca/repairs-v1.html` via [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). Hosts with UI support can read the resource with `events:read` or `events:read:all`. Search filters the current page locally. Expand a row for the description, assignment and update time. Ask for another page to load more. The widget renders text from structured results without external requests or credentials. Other hosts can use the same text and structured results.
+Both repair list tools link to `ui://nbtca/repairs-v1.html` via [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). Hosts with UI support can read the resource with `events:read`. Search filters the current page locally. Expand a row for the description, assignment and update time. Ask for another page to load more. The widget renders text from structured results without external requests or credentials. Other hosts can use the same text and structured results.
 
 ## Subscribe to new repairs
 
-Both delivery modes use the same repair journal, event names and optional filters. They require `events:read` or `events:read:all`. The directory-only scope cannot discover or subscribe to repair events.
+Both delivery modes use the same repair journal, event names and optional filters. They require `events:read`. The directory-only scope cannot discover or subscribe to repair events.
 
 | Event | Fires when | Optional filters | Fields in `data` |
 | --- | --- | --- | --- |
@@ -107,16 +139,25 @@ Both delivery modes use the same repair journal, event names and optional filter
 | `repair.assigned` | A repair gains an assignee, including reassignment to a different member | `memberId`, `eventId` | `eventId`, `memberId` |
 | `repair.status_changed` | The existing status changes | `eventId`, `status` | `eventId`, `status` |
 
-An empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and member IDs as strings, preserving leading zeros. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
+The following feeds also accept optional numeric `eventId`. Their cursors are specific to the account, event and filters. Supply a null cursor to start. Empty filters on personal feeds follow the connected account. Admin review covers the full review queue.
+
+| Event | Requires | Additional filter and payload field |
+| --- | --- | --- |
+| `repair.request_updated` | Event read grant and requester link | `status` on assignment or status changes to owned tickets |
+| `repair.assignment_changed` | Active member with event read access | `change` of `gained` or `lost` |
+| `repair.reviewed` | Active assignee with event read access | `outcome` of `returned` or `closed` |
+| `repair.review_ready` | Active admin with `events:admin` | Ticket number only. New submission, revised report or each photo added or removed during review |
+
+For the original three events an empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and member IDs as strings, preserving leading zeros. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
 
 Use the occurrence's string `eventId` for deduplication within a subscription. Use the numeric `data.eventId` with `get_event` for current details. Delivery excludes descriptions, contact information, identity-provider IDs and private history.
 
 ### Enable ChatGPT webhooks
 
-1. Deploy Saturday with MCP enabled and migration 000011 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
+1. Deploy Saturday with MCP enabled and migration 000015 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
 2. Restart the API with the key present. Without the key the server keeps polling enabled and omits webhook methods and the ChatGPT event capability. A malformed key prevents startup. Changing or losing the key makes stored destinations unreadable. Stop subscriptions before a planned key replacement, then subscribe again.
 3. Allow outbound DNS and HTTPS on port 443, or configure the [webhook proxy](#webhook-proxy). Saturday validates public destination addresses at connection time, preserves TLS hostname checks and rejects redirects. Forward `Authorization`, `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` through the inbound proxy. Avoid logging request bodies because subscribe requests contain secrets.
-4. Follow [OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events). Rescan the authenticated MCP server in a plugin available to your cloud workspace. Check that all three events appear alongside the tools. Use ChatGPT web or a desktop chat running in Work Cloud with event-triggered tasks enabled. A local repository installation alone does not establish a cloud subscription.
+4. Follow [OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events). Rescan the authenticated MCP server in a plugin available to your cloud workspace. Check that the expected events appear alongside the tools. Use ChatGPT web or a desktop chat running in Work Cloud with event-triggered tasks enabled. A local repository installation alone does not establish a cloud subscription.
 5. Ask ChatGPT to monitor the event and describe the desired response. Confirm that the host creates a task. Trigger a matching change in a test environment, verify delivery and stop monitoring in ChatGPT to test cancellation.
 
 Example requests
