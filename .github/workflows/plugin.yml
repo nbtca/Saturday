@@ -1,0 +1,34 @@
+name: Build ChatGPT plugin
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/nbtca/**'
+      - '.github/workflows/plugin.yml'
+  pull_request:
+    paths:
+      - 'plugins/nbtca/**'
+      - '.github/workflows/plugin.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Package and verify NBTCA plugin
+        run: |
+          git archive --format=zip --output=nbtca.zip HEAD:plugins/nbtca
+          unzip -t nbtca.zip
+          unzip -p nbtca.zip plugin.json | jq -e '.name == "nbtca" and (.version | type == "string")'
+          unzip -p nbtca.zip mcp.json | jq -e '.mcpServers.nbtca.url | startswith("https://")'
+          unzip -t nbtca.zip skills/repairs/SKILL.md
+      - uses: actions/upload-artifact@v7
+        with:
+          path: nbtca.zip
+          archive: false
+          if-no-files-found: error
