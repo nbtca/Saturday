@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -51,9 +50,9 @@ func newFixture(t *testing.T) *fixture {
 	return &fixture{origin, provider.URL + "/oidc", key, mux}
 }
 
-func (f *fixture) token(t *testing.T, sub string, roles []string, overrides jwt.MapClaims) string {
+func (f *fixture) token(t *testing.T, sub string, overrides jwt.MapClaims) string {
 	t.Helper()
-	claims := jwt.MapClaims{"iss": f.issuer, "aud": f.origin + "/mcp", "sub": sub, "exp": time.Now().Add(time.Hour).Unix(), "scope": "events:read members:read", "saturday_roles": roles}
+	claims := jwt.MapClaims{"iss": f.issuer, "aud": f.origin, "sub": sub, "exp": time.Now().Add(time.Hour).Unix(), "scope": "events:read members:read"}
 	for k, v := range overrides {
 		claims[k] = v
 	}
@@ -64,7 +63,7 @@ func (f *fixture) token(t *testing.T, sub string, roles []string, overrides jwt.
 
 func TestMCPDisabled(t *testing.T) {
 	r := router.SetupRouter()
-	for _, path := range []string{"/mcp", "/.well-known/oauth-protected-resource/mcp"} {
+	for _, path := range []string{"/mcp", "/.well-known/oauth-protected-resource"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		require.Equal(t, 404, w.Code)
@@ -88,19 +87,19 @@ func TestMCPAuth(t *testing.T) {
 		defer res.Body.Close()
 		require.Equal(t, status, res.StatusCode)
 		if status == 401 {
-			require.Contains(t, res.Header.Get("WWW-Authenticate"), f.origin+"/.well-known/oauth-protected-resource/mcp")
+			require.Contains(t, res.Header.Get("WWW-Authenticate"), f.origin+"/.well-known/oauth-protected-resource")
 		}
 	}
 	check("", "", 401)
 	check("legacy.jwt.token", "", 401)
 	check("", "https://untrusted.example", 403)
-	for _, invalid := range []jwt.MapClaims{{"iss": "other"}, {"aud": "web-client"}, {"exp": 1}, {"aud": []string{f.origin + "/mcp", "other"}}, {"sub": ""}, {"saturday_roles": nil}} {
-		check(f.token(t, "client", []string{}, invalid), "", 401)
+	for _, invalid := range []jwt.MapClaims{{"iss": "other"}, {"aud": "web-client"}, {"exp": 1}, {"aud": f.origin + "/mcp"}, {"aud": []string{f.origin, "other"}}, {"sub": ""}, {"scope": 123}} {
+		check(f.token(t, "client", invalid), "", 401)
 	}
-	check(f.token(t, "client", []string{}, jwt.MapClaims{"scope": "other"}), "", 403)
+	check(f.token(t, "client", jwt.MapClaims{"scope": "other"}), "", 403)
 	other := *f
 	_, other.key, _ = ed25519.GenerateKey(rand.Reader)
-	check(other.token(t, "client", []string{}, nil), "", 401)
+	check(other.token(t, "client", nil), "", 401)
 }
 
 func (f *fixture) connect(t *testing.T, token string) *mcp.ClientSession {
@@ -114,13 +113,29 @@ func (f *fixture) connect(t *testing.T, token string) *mcp.ClientSession {
 
 func TestMCPScopes(t *testing.T) {
 	f := newFixture(t)
-	s := f.connect(t, f.token(t, "client", []string{}, jwt.MapClaims{"scope": "members:read"}))
+	res, err := http.Get(f.origin + "/.well-known/oauth-protected-resource")
+	require.NoError(t, err)
+	defer res.Body.Close()
+	var metadata struct {
+		Resource string   `json:"resource"`
+		Scopes   []string `json:"scopes_supported"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&metadata))
+	require.Equal(t, f.origin, metadata.Resource)
+	require.ElementsMatch(t, []string{"events:read", "events:read:all", "members:read"}, metadata.Scopes)
+	elevated := f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
+	list, err := elevated.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, list.Tools, 3)
+	_, err = elevated.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
+	require.Error(t, err)
+	s := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "members:read"}))
 	tools, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, tools.Tools, 2)
 	_, err = s.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_events", Arguments: map[string]any{}})
 	require.Error(t, err)
-	events := f.connect(t, f.token(t, "client", []string{}, jwt.MapClaims{"scope": "events:read"}))
+	events := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "events:read"}))
 	tools, err = events.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, tools.Tools, 3)
@@ -146,9 +161,9 @@ func (f *fixture) authorize(t *testing.T, subject string) *mcp.ClientSession {
 			"token_endpoint_auth_methods_supported": []string{"none"},
 		})
 	})
-	access := f.token(t, subject, []string{}, nil)
+	access := f.token(t, subject, nil)
 	f.oauth.HandleFunc("/oidc/token", func(w http.ResponseWriter, r *http.Request) {
-		if r.FormValue("resource") != f.origin+"/mcp" || r.FormValue("client_id") != clientID || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != r.FormValue("code") {
+		if r.FormValue("resource") != f.origin || r.FormValue("client_id") != clientID || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != r.FormValue("code") {
 			http.Error(w, "bad exchange", 400)
 			return
 		}
@@ -164,7 +179,7 @@ func (f *fixture) authorize(t *testing.T, subject string) *mcp.ClientSession {
 					return nil, err
 				}
 				q := u.Query()
-				if q.Get("client_id") != clientID || q.Get("resource") != f.origin+"/mcp" || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback || !strings.Contains(q.Get("scope"), "events:read") {
+				if q.Get("client_id") != clientID || q.Get("resource") != f.origin || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback || q.Get("scope") != "events:read members:read" {
 					return nil, errors.New("invalid authorization request")
 				}
 				if !allow {

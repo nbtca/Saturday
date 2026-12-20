@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	metadataPath = "/.well-known/oauth-protected-resource/mcp"
-	eventsScope  = "events:read"
-	membersScope = "members:read"
+	metadataPath   = "/.well-known/oauth-protected-resource"
+	eventsScope    = "events:read"
+	allEventsScope = "events:read:all"
+	membersScope   = "members:read"
 )
 
 func validOrigin(raw string) bool {
@@ -35,11 +36,12 @@ func Mount(r chi.Router, origin, logto string) error {
 	if !validOrigin(origin) || !validOrigin(logto) {
 		return errors.New("MCP_ORIGIN and LOGTO_ENDPOINT must be HTTPS origins (HTTP allowed on loopback)")
 	}
-	resource, issuer := origin+"/mcp", logto+"/oidc"
+	// The API origin is the shared OAuth resource. /mcp is its transport path.
+	issuer := logto + "/oidc"
 	r.Handle(metadataPath, auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
-		Resource:               resource,
+		Resource:               origin,
 		AuthorizationServers:   []string{issuer},
-		ScopesSupported:        []string{eventsScope, membersScope},
+		ScopesSupported:        []string{eventsScope, allEventsScope, membersScope},
 		BearerMethodsSupported: []string{"header"},
 	}))
 	// Build the schemas once. Each request sees only its authorized tools.
@@ -57,12 +59,14 @@ func Mount(r chi.Router, origin, logto string) error {
 	transport := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		return servers[grants(auth.TokenInfoFromContext(r.Context()).Scopes)]
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	requireToken := auth.RequireBearerToken(verifier(issuer, resource), &auth.RequireBearerTokenOptions{
+	// Clients may otherwise request every advertised scope, including read-all.
+	challenge := `resource_metadata="` + origin + metadataPath + `", scope="` + eventsScope + " " + membersScope + `"`
+	requireToken := auth.RequireBearerToken(verifier(issuer, origin), &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: origin + metadataPath,
 	})
 	protected := requireToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if grants(auth.TokenInfoFromContext(r.Context()).Scopes) == (permissions{}) {
-			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", resource_metadata="`+origin+metadataPath+`"`)
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", `+challenge)
 			http.Error(w, "missing MCP read scope", http.StatusForbidden)
 			return
 		}
@@ -73,6 +77,11 @@ func Mount(r chi.Router, origin, logto string) error {
 			http.Error(w, "invalid origin", http.StatusForbidden)
 			return
 		}
+		if r.Header.Get("Authorization") == "" {
+			w.Header().Set("WWW-Authenticate", "Bearer "+challenge)
+			http.Error(w, "missing bearer token", http.StatusUnauthorized)
+			return
+		}
 		protected.ServeHTTP(w, r)
 	})
 	return nil
@@ -81,7 +90,10 @@ func Mount(r chi.Router, origin, logto string) error {
 type permissions struct{ events, members bool }
 
 func grants(scopes []string) permissions {
-	return permissions{slices.Contains(scopes, eventsScope), slices.Contains(scopes, membersScope)}
+	return permissions{
+		events:  slices.Contains(scopes, eventsScope) || slices.Contains(scopes, allEventsScope),
+		members: slices.Contains(scopes, membersScope),
+	}
 }
 
 func verifier(issuer, resource string) auth.TokenVerifier {
@@ -99,20 +111,11 @@ func verifier(issuer, resource string) auth.TokenVerifier {
 			return nil, auth.ErrInvalidToken
 		}
 		var claims struct {
-			Scope string   `json:"scope"`
-			Roles []string `json:"saturday_roles"`
+			Scope string `json:"scope"`
 		}
-		if token.Claims(&claims) != nil || claims.Roles == nil {
+		if token.Claims(&claims) != nil {
 			return nil, auth.ErrInvalidToken
 		}
-		scopes := strings.Fields(claims.Scope)
-
-		role := "client"
-		if slices.Contains(claims.Roles, "Repair Admin") {
-			role = "admin"
-		} else if slices.Contains(claims.Roles, "Repair Member") {
-			role = "member"
-		}
-		return &auth.TokenInfo{UserID: token.Subject, Expiration: token.Expiry, Scopes: scopes, Extra: map[string]any{"role": role}}, nil
+		return &auth.TokenInfo{UserID: token.Subject, Expiration: token.Expiry, Scopes: strings.Fields(claims.Scope)}, nil
 	}
 }

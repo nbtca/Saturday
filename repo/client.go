@@ -66,7 +66,8 @@ func FindAccountLinks(subject string) (string, int64, error) {
 	var member sql.NullString
 	var client sql.NullInt64
 	err := db.QueryRow(`SELECT
-    (SELECT member_id FROM member WHERE logto_id = $1),
+    (SELECT CASE WHEN role IN ('member', 'admin') THEN member_id END
+       FROM member_view WHERE logto_id = $1),
     (SELECT client_id FROM client WHERE logto_id = $1)`, subject).Scan(&member, &client)
 	return member.String, client.Int64, err
 }
