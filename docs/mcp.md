@@ -97,17 +97,52 @@ Both repair list tools link to `ui://nbtca/repairs-v1.html` via [MCP Apps](https
 
 ## Subscribe to new repairs
 
-The [MCP Events beta](https://modelcontextprotocol.io/extensions/events/overview) is available with `events:read` or `events:read:all` over protocol `2026-07-28`. Use a host that implements polling. Installing the plugin alone does not start background monitoring or enable ChatGPT notifications. Push streams and webhooks are not advertised.
+Both delivery modes use the same repair journal, event names and optional filters. They require `events:read` or `events:read:all`. The directory-only scope cannot discover or subscribe to repair events.
 
-1. Check `server/discover` for `capabilities.extensions["io.modelcontextprotocol/events"]`. Call `events/list` to discover `repair.created`.
-2. Call `events/poll` with the parameters below. Include the normal MCP request metadata and bearer token. Forward `Mcp-Method: events/poll` and `Mcp-Name: repair.created` through the proxy.
-3. The first response supplies an empty list and a cursor. Reuse the cursor on subsequent polls. Process each occurrence and persist the new cursor after success. Deduplicate by the occurrence's string `eventId`. Use the numeric `data.eventId` with `get_event` for current details.
-4. Poll immediately while `hasMore` is true, otherwise wait `nextPollMs` (30 seconds). If `truncated` is true, refresh the queue with `list_events` if needed. Optional `maxAgeMs` discards older entries. A poll scans at most 50 entries.
+| Event | Fires when | Optional filters | Fields in `data` |
+| --- | --- | --- | --- |
+| `repair.created` | A new request is inserted | None | `eventId` |
+| `repair.assigned` | A repair gains an assignee, including reassignment to a different member | `memberId`, `eventId` | `eventId`, `memberId` |
+| `repair.status_changed` | The existing status changes | `eventId`, `status` | `eventId`, `status` |
+
+An empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and member IDs as strings, preserving leading zeros. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
+
+Use the occurrence's string `eventId` for deduplication within a subscription. Use the numeric `data.eventId` with `get_event` for current details. Delivery excludes descriptions, contact information, identity-provider IDs and private history.
+
+### Enable ChatGPT webhooks
+
+1. Deploy Saturday with MCP enabled and migration 000011 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
+2. Restart the API with the key present. Without the key the server keeps polling enabled and omits webhook methods and the ChatGPT event capability. A malformed key prevents startup. Changing or losing the key makes stored destinations unreadable. Stop subscriptions before a planned key replacement, then subscribe again.
+3. Allow direct outbound DNS and HTTPS on port 443. Saturday validates public destination addresses at connection time, preserves TLS hostname checks and rejects redirects. Forward `Authorization`, `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` through the inbound proxy. Avoid logging request bodies because subscribe requests contain secrets.
+4. Follow [OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events). Rescan the authenticated MCP server in a plugin available to your cloud workspace. Check that all three events appear alongside the tools. Use ChatGPT web or a desktop chat running in Work Cloud with event-triggered tasks enabled. A local repository installation alone does not establish a cloud subscription.
+5. Ask ChatGPT to monitor the event and describe the desired response. Confirm that the host creates a task. Trigger a matching change in a test environment, verify delivery and stop monitoring in ChatGPT to test cancellation.
+
+Example requests
+
+- “Notify me in Chinese when a new NBTCA repair is created. Include its ID and model.”
+- “Monitor repair.assigned for memberId 1000000001 and notify me of each assignment.”
+- “Tell me when repair 42 changes status. Include its new status.”
+
+### Subscription lifecycle
+
+Saturday exposes `capabilities.events` on `initialize` and `server/discover` when webhooks are enabled, alongside the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview). ChatGPT calls `events/subscribe` with a name, arguments, delivery mode `webhook`, callback URL and `whsec_` secret. The server sends a signed challenge and requires a matching response. Successful verification is cached for up to ten minutes per principal and URL while a subscription is active.
+
+The subscription ID is stable for an account, callback URL, event and filter set. A repeated subscribe refreshes its expiration without skipping pending events. Signing key changes use both keys for five minutes. Each account may have 50 active subscriptions. The lifetime is capped at one hour, the requested `ttlMs` and the authorizing JWT's expiry, whichever comes first. The host must refresh with a valid grant before `refreshBefore`. As with other Saturday reads, Logto permission changes take effect at token expiry. Saturday stores no access tokens. `events/unsubscribe` accepts the same name, arguments and delivery URL without a signing secret. It is idempotent and scoped to the caller.
+
+The worker checks for work every two seconds and sends one signed occurrence per HTTPS POST. It advances the cursor on acknowledgment. A crash can cause a duplicate. Transient failures get five retries with exponential backoff. HTTP 410 ends delivery, 413 skips that occurrence, and other permanent failures or exhausted retries are logged and skipped. The cursor sent with each occurrence covers previously processed entries. A new subscription with a saved cursor can replay the last event. Monitor delivery failures and use the list tools to reconcile missed changes.
+
+### Poll from other MCP clients
+
+1. Check `server/discover` for `capabilities.extensions["io.modelcontextprotocol/events"]`. Use `events/list` to inspect available filters and delivery modes.
+2. Call `events/poll` with the normal MCP metadata and the parameters below. For protocol `2026-07-28`, send `Mcp-Method: events/poll` and `Mcp-Name` matching the requested event.
+3. A null cursor starts at the current journal position. Persist the returned cursor after processing each batch. Poll immediately while `hasMore` is true, otherwise wait `nextPollMs` (30 seconds). A poll returns at most 50 occurrences. Optional `maxAgeMs` bounds replay. If `truncated` is true, refresh the queue using the tools as needed.
 
 ```json
-{"name":"repair.created","arguments":{},"cursor":null,"maxEvents":20}
+{"name":"repair.status_changed","arguments":{"eventId":42},"cursor":null,"maxEvents":20}
 ```
 
-Migration 000010 starts an append-only PostgreSQL journal for new inserts, including when MCP serving is disabled. It retains only positions, repair IDs and timestamps. It does not backfill existing repairs. The trigger serializes journal writes until commit so concurrent inserts cannot leave a gap behind a saved cursor. Rolling back the migration discards replay history. Start with a fresh cursor after recreating the journal.
+### Storage and tests
 
-Run `./scripts/test-mcp.sh` to verify discovery, scope isolation, widget retrieval, routing headers, rollback, replay, pagination and age limits against disposable data.
+Migration 000011 extends the append-only journal from migration 000010, retains existing creation cursors and keeps a creation-only view for older servers. Triggers record committed changes even with MCP disabled. They serialize journal writes until commit to prevent gaps from out-of-order commits. Existing transitions are not backfilled. Rolling back 000011 discards webhook subscriptions and assignment and status history.
+
+Run `./scripts/test-mcp.sh` for the disposable PostgreSQL and local TLS callback tests. They cover both discovery formats, scoped access, transition filters, challenge verification, signatures, refresh, retry, restart, expiry, cancellation and migration rollback.

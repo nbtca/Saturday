@@ -14,7 +14,7 @@ Public UUIDs and API field changes are outside this migration.
 
 ## Deployment and rollback
 
-The application runs migrations at startup. Stop older writers before upgrading and allow time for exclusive locks and table rewrites. Back up the database first. Deploy migration 11 before 12 if the webhook feature is included. A database already at version 13 will skip a later addition of version 11.
+The application runs migrations at startup. Stop older writers before upgrading and allow time for exclusive locks and table rewrites. Back up the database first. Apply the webhook migration (11) before the identity migrations (12 and 13).
 
 Run these checks on the legacy database. Resolve duplicate subjects within each table and missing assignees or closers before deployment. Review cross-table matches with the account administrator if the data may contain stale Logto bindings.
 
@@ -38,7 +38,7 @@ The first two queries should return no rows. The third lists the profiles that w
 
 Client profiles retain the WeChat identifier, numeric sequence and timestamps. Member profiles retain the student number and all association fields. Keep student numbers stable while older tokens and endpoints use them. An unbound member linking to an existing client adopts its UUID and the member foreign keys follow automatically.
 
-Repair ownership, assignment and closure use UUID foreign keys. Audit records retain the original text for API responses. A historical update that could have been submitted by two distinct people with the same numeric identifier keeps its text with no inferred actor. New actions use the authenticated identity. The optional webhook journal receives a derived student number for assignment notifications.
+Repair ownership, assignment and closure use UUID foreign keys. Audit records retain the original text for API responses. A historical update that could have been submitted by two distinct people with the same numeric identifier keeps its text with no inferred actor. New actions use the authenticated identity. The webhook journal receives a derived student number for assignment notifications.
 
 To roll back, stop writers, run the down migrations in order from 13 through 12, then start the previous application. The rollback restores legacy identifiers and discards internal UUIDs. Running the upgrade again generates new UUIDs.
 

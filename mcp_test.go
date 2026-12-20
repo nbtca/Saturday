@@ -17,6 +17,7 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nbtca/saturday/internal/mcpserver"
 	"github.com/nbtca/saturday/router"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -30,6 +31,10 @@ type fixture struct {
 }
 
 func newFixture(t *testing.T) *fixture {
+	return newFixtureWithHooks(t, nil)
+}
+
+func newFixtureWithHooks(t *testing.T, hooks *mcpserver.Webhooks) *fixture {
 	t.Helper()
 	t.Cleanup(viper.Reset)
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
@@ -45,7 +50,7 @@ func newFixture(t *testing.T) *fixture {
 	viper.Set("mcp.enabled", true)
 	viper.Set("mcp.origin", origin)
 	viper.Set("logto.endpoint", provider.URL)
-	api.Config.Handler = router.SetupRouter()
+	api.Config.Handler = router.SetupRouterWithWebhooks(hooks)
 	api.Start()
 	t.Cleanup(api.Close)
 	return &fixture{origin, provider.URL + "/oidc", key, mux}

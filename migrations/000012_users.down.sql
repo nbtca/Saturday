@@ -42,4 +42,3 @@ CREATE OR REPLACE VIEW public.member_view AS
    FROM ((public.member
      LEFT JOIN public.member_role_relation ON ((member.member_id = (member_role_relation.member_id)::bpchar)))
      LEFT JOIN public.role ON ((member_role_relation.role_id = role.role_id)));
-

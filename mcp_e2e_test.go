@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v4"
@@ -51,14 +52,16 @@ func TestMCPPostgres(t *testing.T) {
 		result, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: in})
 		require.NoError(t, err)
 		require.False(t, result.IsError, "%v", result.Content)
-		// The SDK repeats the static server icon in response metadata.
-		// Its base64 bytes can contain "qq" even without a contact field.
-		delete(result.Meta, mcp.MetaKeyServerInfo)
 		raw, err := json.Marshal(result)
 		require.NoError(t, err)
-		for _, field := range []string{"phone", "5551234", "private notes", "clientId", "logtoId", "password", "photos", "logs", "qq"} {
-			require.NotContains(t, string(raw), field)
+		// Check keys in structured and JSON text results. Random opaque IDs
+		// and the server's base64 icon can contain short substrings like qq.
+		wire := strings.ReplaceAll(string(raw), `\"`, `"`)
+		for _, field := range []string{"phone", "clientId", "logtoId", "password", "photos", "logs", "qq"} {
+			require.NotContains(t, wire, `"`+field+`":`)
 		}
+		require.NotContains(t, wire, "5551234")
+		require.NotContains(t, wire, "private notes")
 		out, err := json.Marshal(result.StructuredContent)
 		require.NoError(t, err)
 		return string(out)
@@ -117,4 +120,6 @@ func TestMCPPostgres(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM client").Scan(&count))
 	require.Equal(t, 2, count)
 	testRepairFeed(t, f, db)
+	testRepairTransitions(t, f, db)
+	testWebhookRequests(t, db)
 }
