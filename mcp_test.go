@@ -103,6 +103,7 @@ func TestMCPAuth(t *testing.T) {
 		check(f.token(t, "client", invalid), "", 401)
 	}
 	check(f.token(t, "client", jwt.MapClaims{"scope": "other"}), "", 403)
+	check(f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}), "", 403)
 	check(f.token(t, "client", jwt.MapClaims{"scope": "events:write events:admin events:contact"}), "", 403)
 	other := *f
 	_, other.key, _ = ed25519.GenerateKey(rand.Reader)
@@ -130,12 +131,6 @@ func TestMCPScopes(t *testing.T) {
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&metadata))
 	require.Equal(t, f.origin, metadata.Resource)
 	require.ElementsMatch(t, []string{"events:read", "events:write", "events:admin", "events:contact", "members:read"}, metadata.Scopes)
-	elevated := f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
-	list, err := elevated.ListTools(t.Context(), nil)
-	require.NoError(t, err)
-	require.Len(t, list.Tools, 5)
-	_, err = elevated.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
-	require.Error(t, err)
 	s := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "members:read"}))
 	tools, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)

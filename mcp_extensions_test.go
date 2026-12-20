@@ -169,7 +169,7 @@ func TestMCPWebhookDiscovery(t *testing.T) {
 }
 
 func testRepairTransitions(t *testing.T, f *fixture, db *sql.DB) {
-	token := f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"})
+	token := f.token(t, "kim", jwt.MapClaims{"scope": "events:read"})
 	poll := func(name string, cursor any, args object) object {
 		out := f.extension(t, token, "events/poll", name, object{"name": name, "cursor": cursor, "arguments": args}, 200)
 		require.Contains(t, out, "result")

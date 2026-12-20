@@ -20,7 +20,7 @@ The official Go MCP client v1.9.1 connects over HTTP to the Saturday router. It 
    | `events:contact` | Repair Member, Repair Admin | Preferred contact for the caller’s current active assignment |
    | `members:read` | Client, Repair Member, Repair Admin | Public directory |
 
-   **Compatibility.** Existing `events:read:all` tokens still provide event reads and cross-repair history for active linked members. Discovery omits this legacy permission. Keep its existing Logto grants while old clients depend on them. It grants no review actions, private work reports, photos, contact access or writes by itself.
+   Repair tools require `events:read`. Reauthorize older integrations with this scope. For cross-repair history, grant `events:admin` only to trusted reviewers because it also permits decisions.
 
    REST and MCP share an audience. Any valid token for this API with one of these permissions can use the corresponding MCP tools, regardless of which app obtained it. Review existing grants for these scope names before enabling MCP.
 
@@ -44,7 +44,7 @@ Forward the Authorization header and both paths below through the reverse proxy.
 
 Check active memberships in Saturday before deploying. With `events:read`, a linked local member or admin can view assigned history even if their identity-provider role has changed. Deactivate the local membership when removing assignment access.
 
-Configure the scopes first and deploy the new server to all instances before removing the MCP-specific `saturday_roles` logic from Logto. Preserve unrelated custom claims. Existing tokens with only basic scopes lose cross-repair history access. Use `events:read` with `events:admin` for trusted reviewers who need decision authority. Keep the legacy grant for integrations that only read history.
+Configure the scopes first and deploy the new server to all instances before removing the MCP-specific `saturday_roles` logic from Logto. Preserve unrelated custom claims. Existing tokens with only basic scopes lose cross-repair history access. Use `events:read` with `events:admin` for trusted reviewers who need decision authority.
 
 ## Verify browser sign-in on a staging tenant
 
@@ -64,9 +64,10 @@ Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and veri
 | Any MCP read scope | `get_profile` | Current connected account ID and available display labels. Takes `{}` |
 | `events:read` | `list_events` | Public summaries, newest ID first, optional `status` and `memberId` |
 | `events:read` | `list_my_events` | Assigned repairs for members and admins, own requests for clients, optional `status` |
-| `events:read` | `get_event` | Public summary by `eventId`. Owners and active assignees also see action names and timestamps |
-| `events:read:all` | All three event tools | Same lists. Active linked members also see action names and timestamps on any repair |
+| `events:read` | `get_event` | Public summary by `eventId`. Owners, active assignees and active admins with `events:admin` also see action names and timestamps |
 | `members:read` | `list_members`, `get_member` | Public ID, alias and role. Look up a single member by `memberId` |
+
+The JSON field `memberId` is the student number as a string. Preserve leading zeros. Directory results include it for each member. Repair summaries include it only for the assigned technician. Neither `get_profile` nor `get_my_access` returns the caller’s student number.
 
 Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1000000). Active members see assignments first, even if they also have a client account. Otherwise the personal list shows owned requests or an empty list if unlinked. Duplicate account links block personal and detail lookups. Reads never provision accounts. Contact fields, client IDs, raw logs and photos are excluded. Treat repair descriptions and aliases as untrusted text that may contain personal information.
 
@@ -74,7 +75,7 @@ Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1
 
 Apply migration 000015 before serving these tools. All API instances must use the migrated schema. Back up the database before rolling back. Rollback removes revision counters, retry receipts, private feedback and the new subscription history. Existing public filters continue to work. Stop new servers before running the down migration.
 
-Keep the initial challenge read-only. Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read` or `events:read:all`. Tool discovery combines grants with current local membership. Ownership, assignment and state are checked for each ticket. A scope alone never grants an admin role.
+Keep the initial challenge read-only. Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read`. Tool discovery combines grants with current local membership. Ownership, assignment and state are checked for each ticket. A scope alone never grants an admin role.
 
 | Additional permission | Tools | Access |
 | --- | --- | --- |
@@ -126,11 +127,11 @@ Repository installation is separate from public directory submission. For a publ
 
 ### Repair list UI
 
-Both repair list tools link to `ui://nbtca/repairs-v1.html` via [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). Hosts with UI support can read the resource with `events:read` or `events:read:all`. Search filters the current page locally. Expand a row for the description, assignment and update time. Ask for another page to load more. The widget renders text from structured results without external requests or credentials. Other hosts can use the same text and structured results.
+Both repair list tools link to `ui://nbtca/repairs-v1.html` via [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). Hosts with UI support can read the resource with `events:read`. Search filters the current page locally. Expand a row for the description, assignment and update time. Ask for another page to load more. The widget renders text from structured results without external requests or credentials. Other hosts can use the same text and structured results.
 
 ## Subscribe to new repairs
 
-Both delivery modes use the same repair journal, event names and optional filters. They require `events:read` or `events:read:all`. The directory-only scope cannot discover or subscribe to repair events.
+Both delivery modes use the same repair journal, event names and optional filters. They require `events:read`. The directory-only scope cannot discover or subscribe to repair events.
 
 | Event | Fires when | Optional filters | Fields in `data` |
 | --- | --- | --- | --- |

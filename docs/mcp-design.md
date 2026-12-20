@@ -36,7 +36,7 @@ Other endings matter. An open request can be cancelled. A technician can release
 
 ## Repair tool contracts
 
-Every existing-ticket tool takes `eventId`. Additional fields below exclude concurrency and retry metadata. A question mark indicates optional input. Require `events:read` alongside these grants. Legacy `events:read:all` continues to satisfy the read requirement.
+Every existing-ticket tool takes `eventId`. Additional fields below exclude concurrency and retry metadata. A question mark indicates optional input. Require `events:read` alongside these grants.
 
 | Tool | Additional inputs | Eligible caller and effect |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ Send only `data.eventId`, change or outcome, and a revision identifier when need
 ## Implementation and release checks
 
 1. **Read improvements.** Extend [discovery](../internal/mcpserver/server.go), projections, widget and [plugin instructions](../plugins/nbtca/skills/repairs/SKILL.md) together. Filter tools by grants and verify access again in handlers. Keep existing read clients working. Add no writes to default OAuth grants. Use separate write tool annotations, flag destructive actions and external effects accurately.
-2. **One complete repair loop.** Ship the repair table, secure forms, private feedback and personal feeds together behind opt-in grants. Resolve the actor from the verified subject. Reads never create links. For first-time filing, preview creation of a client profile and create it only on confirmed submission, reusing an unambiguous existing account. Fail closed on ambiguous links. Check active local admin status for review. Existing `events:read:all` alone conveys no write authority.
+2. **One complete repair loop.** Ship the repair table, secure forms, private feedback and personal feeds together behind opt-in grants. Resolve the actor from the verified subject. Reads never create links. For first-time filing, preview creation of a client profile and create it only on confirmed submission, reusing an unambiguous existing account. Fail closed on ambiguous links. Check active local admin status for review.
 3. **Safe writes.** Share a service command path across transports. [UpdateEvent](../repo/event.go) already checks prior status, which cannot detect two revisions in the same status. Increment a ticket version for edits, actions, visibility and photo changes across writers. Lock and validate under the transaction. Require `expectedVersion` on existing-ticket writes. Store a caller/tool/requestId receipt and input digest atomically with the mutation, audit and journal. Replay identical retries without repeating effects, reject changed input and recheck access before returning any detail.
 4. **External effects.** [EventService.Act](../service/event.go) attempts GitHub sync and notifications after saving. Show a concise preview of public fields, recipients and consequences before confirmation. Audit GitHub rendering, including actor email and report text, before enabling writes. Use durable, deduplicated delivery jobs and distinguish saved changes from pending or failed sync. Treat all returned text as untrusted. Require explicit user intent for each mutation, especially cancellation, removal, closure, invitations, export and moderation.
 5. **Operational tools.** Add account, roster, reporting and moderation tools after the repair loop. Keep assignment to another technician, reopening closed tickets and automated approval outside this proposal.

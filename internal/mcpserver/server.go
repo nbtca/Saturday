@@ -21,13 +21,12 @@ import (
 )
 
 const (
-	metadataPath   = "/.well-known/oauth-protected-resource"
-	eventsScope    = "events:read"
-	allEventsScope = "events:read:all"
-	writeScope     = "events:write"
-	adminScope     = "events:admin"
-	contactScope   = "events:contact"
-	membersScope   = "members:read"
+	metadataPath = "/.well-known/oauth-protected-resource"
+	eventsScope  = "events:read"
+	writeScope   = "events:write"
+	adminScope   = "events:admin"
+	contactScope = "events:contact"
+	membersScope = "members:read"
 )
 
 func validOrigin(raw string) bool {
@@ -151,8 +150,7 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 type permissions struct{ events, members, write, work, admin, contact bool }
 
 func grants(scopes []string) permissions {
-	// Legacy read-all still supplies event read access, never admin authority.
-	events := slices.Contains(scopes, eventsScope) || slices.Contains(scopes, allEventsScope)
+	events := slices.Contains(scopes, eventsScope)
 	return permissions{
 		events:  events,
 		members: slices.Contains(scopes, membersScope),

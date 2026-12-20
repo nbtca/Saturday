@@ -123,10 +123,10 @@ func testRepairWorkflow(t *testing.T, f *fixture, db *sql.DB) {
 	require.Len(t, call(reviewer, "get_repair_work", query)["reports"], 2)
 	require.Contains(t, call(reviewer, "get_event", query), "history")
 	require.False(t, call(reviewer, "manage_repair_photos", query)["editable"].(bool))
-	legacyToken := f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"})
+	legacyToken := token("kim", "events:read:all")
 	legacy := f.connect(t, legacyToken)
 	require.NotContains(t, feeds(legacyToken), "repair.review_ready")
-	require.Contains(t, call(legacy, "get_event", query), "history")
+	require.NotContains(t, call(legacy, "get_event", query), "history")
 	require.False(t, call(legacy, "get_my_access", object{})["canReview"].(bool))
 	f.extension(t, legacyToken, "events/poll", "repair.review_ready", object{"name": "repair.review_ready"}, 400)
 	_, err = legacy.CallTool(t.Context(), &mcp.CallToolParams{Name: "close_repair", Arguments: change(revised["version"])})
@@ -201,7 +201,6 @@ func checkWorkflowDiscovery(t *testing.T, f *fixture) {
 		subject, scope string
 		extra          []string
 	}{
-		{"kim", "events:read:all", nil},
 		{"kim", "events:read", nil},
 		{"alice", "events:read events:admin events:contact", nil},
 		{"alice", "events:read events:write", requester},
