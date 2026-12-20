@@ -78,6 +78,8 @@ Existing tokens work without the optional `name` and `nickname` claims. To show 
 
 The [repository marketplace](../.agents/plugins/marketplace.json) offers [nbtca](../plugins/nbtca/) with the remote Saturday server and a [repair lookup skill](../plugins/nbtca/skills/repairs/SKILL.md). It connects to `https://api.nbtca.space/mcp`. Deploy the server and verify discovery above before connecting. For a different deployment, change the URL in `plugins/nbtca/mcp.json` before installation. The plugin uses the server's OAuth discovery and contains no credentials.
 
+To download the portable plugin, open **Actions → Build ChatGPT plugin**, select a successful run and download `nbtca.zip` under **Artifacts**. The [workflow](../.github/workflows/plugin.yml) runs on pull requests and pushes to `main` that change the plugin or workflow. You can also select **Run workflow** to build on demand. To reproduce the ZIP locally, run `git archive --format=zip --output=nbtca.zip HEAD:plugins/nbtca` from the repository root.
+
 From this checkout, install with the Codex CLI.
 
 ```sh
