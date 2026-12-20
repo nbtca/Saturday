@@ -26,14 +26,13 @@ func TestCreateEventPhotosChecksCapacityUnderLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	var eventId int64
-	if err := db.Get(&eventId, `INSERT INTO event (requester_id, gmt_create, gmt_modified) VALUES ((SELECT user_id FROM client_profile WHERE client_id=1), now(), now()) RETURNING event_id`); err != nil {
+	if err := db.Get(&eventId, `INSERT INTO event (requester_id, gmt_create, gmt_modified,status) VALUES ((SELECT user_id FROM client_profile WHERE client_id=1), now(), now(),'accepted') RETURNING number`); err != nil {
 		t.Fatal(err)
 	}
-	db.MustExec(`INSERT INTO event_event_status_relation (event_id, event_status_id) SELECT $1, event_status_id FROM event_status WHERE status = 'accepted'`, eventId)
 	t.Cleanup(func() {
-		db.MustExec(`DELETE FROM event_photo WHERE event_id = $1`, eventId)
-		db.MustExec(`DELETE FROM event_event_status_relation WHERE event_id = $1`, eventId)
-		db.MustExec(`DELETE FROM event WHERE event_id = $1`, eventId)
+		db.MustExec(`DELETE FROM event_photo WHERE event_id = (SELECT id FROM event WHERE number=$1)`, eventId)
+		db.MustExec(`DELETE FROM repair_journal WHERE event_number = $1`, eventId)
+		db.MustExec(`DELETE FROM event WHERE number = $1`, eventId)
 	})
 
 	full := errors.New("full")
@@ -57,7 +56,7 @@ func TestCreateEventPhotosChecksCapacityUnderLock(t *testing.T) {
 	wg.Wait()
 
 	var count int
-	db.Get(&count, `SELECT count(*) FROM event_photo WHERE event_id = $1`, eventId)
+	db.Get(&count, `SELECT count(*) FROM event_photo WHERE event_id = (SELECT id FROM event WHERE number=$1)`, eventId)
 	if count != 15 || (errs[0] == nil) == (errs[1] == nil) || !(errors.Is(errs[0], full) || errors.Is(errs[1], full)) {
 		t.Errorf("count=%d errs=%v", count, errs)
 	}

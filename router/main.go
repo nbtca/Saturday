@@ -185,6 +185,15 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Tags:        []string{"Event", "Public"},
 	}, EventRouterApp.GetPublicEventByPage)
 
+	huma.Register(api, huma.Operation{
+		OperationID: "soft-delete-event", Method: http.MethodDelete, Path: "/admin/events/{EventId}",
+		Summary: "Soft delete a repair", Tags: []string{"Event", "Admin"},
+	}, EventRouterApp.DeleteEvent)
+	huma.Register(api, huma.Operation{
+		OperationID: "restore-event", Method: http.MethodPost, Path: "/admin/events/{EventId}/restore",
+		Summary: "Restore a soft-deleted repair", Tags: []string{"Event", "Admin"},
+	}, EventRouterApp.RestoreEvent)
+
 	// Client authenticated endpoints
 	huma.Register(api, huma.Operation{
 		OperationID: "create-token-via-logto",

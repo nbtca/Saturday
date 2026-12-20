@@ -103,16 +103,20 @@ func TestIdentityMigration(t *testing.T) {
 	newMember := model.Member{MemberId: "1000000003", CreatedBy: "1000000003", Role: "member", LogtoId: "new"}
 	require.NoError(t, CreateMember(&newMember))
 	check("creator_id=user_id FROM member_profile WHERE student_id='1000000003'")
+	require.NoError(t, migrate("000014*.up.sql"))
+	// A legacy repair without a status row must not reappear as an open ticket.
+	check("status='' FROM event_view WHERE number=2")
+	check("status IS NULL FROM event WHERE number=2")
+	check("count(*)=0 FROM repair_journal WHERE name='repair.status_changed'")
 	event := model.Event{ClientId: clientID, Model: "Laptop"}
-	require.NoError(t, CreateEvent(&event))
 	event.Status = "open"
-	created := model.EventLog{EventId: event.EventId, Action: "create"}
-	require.NoError(t, UpdateEvent(&event, &created, model.Identity{Role: "client", ClientId: clientID}))
+	created := model.EventLog{Action: "create", ToStatus: "open", Actor: model.Identity{Role: "client", ClientId: clientID}}
+	require.NoError(t, CreateEvent(&event, &created))
 	check("actor_client_id=(SELECT id FROM users WHERE logto_id='bind') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
 	event.Status = "accepted"
 	event.MemberId = memberID
-	log := model.EventLog{EventId: event.EventId, Action: "accept", MemberId: memberID}
-	require.NoError(t, UpdateEvent(&event, &log, model.Identity{Role: "member", Id: memberID}))
+	log := model.EventLog{EventId: event.EventId, Action: "accept", MemberId: memberID, FromStatus: "open", ToStatus: "accepted", Actor: model.Identity{Role: "member", Id: memberID}}
+	require.NoError(t, UpdateEvent(&event, &log))
 	got, err := GetEventById(event.EventId)
 	require.NoError(t, err)
 	require.Equal(t, clientID, got.ClientId)

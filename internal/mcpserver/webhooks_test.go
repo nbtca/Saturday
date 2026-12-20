@@ -168,9 +168,9 @@ func TestWebhookLifecycle(t *testing.T) {
 		_, err := db.Exec(query)
 		require.NoError(t, err)
 	}
-	exec(`INSERT INTO event(event_id,requester_id,model,assignee_id,problem,phone,gmt_create,gmt_modified)
+	exec(`INSERT INTO event(number,requester_id,model,assignee_id,problem,phone,gmt_create,gmt_modified)
  VALUES (100,(SELECT user_id FROM client_profile WHERE client_id=1),'Laptop',member_uuid('1000000002'),'untrusted','5551234',now(),now());
- UPDATE event SET assignee_id=member_uuid('1000000001') WHERE event_id=100`)
+ UPDATE event SET assignee_id=member_uuid('1000000001') WHERE number=100`)
 	p.Delivery.Secret = "whsec_" + base64.StdEncoding.EncodeToString(replacement)
 	p.TTL = new(int64(60000))
 	refreshed, err := h.subscribe(ctx, nil, p)
@@ -218,7 +218,7 @@ func TestWebhookLifecycle(t *testing.T) {
 		_, err = h.unsubscribe(ctx, nil, p)
 		require.NoError(t, err)
 	}
-	exec("UPDATE event SET assignee_id=member_uuid('1000000002') WHERE event_id=100")
+	exec("UPDATE event SET assignee_id=member_uuid('1000000002') WHERE number=100")
 	dispatch(false)
 	p.Cursor = &first.Cursor
 	p.Delivery.Secret = "whsec_" + base64.StdEncoding.EncodeToString(key)
@@ -239,7 +239,7 @@ func TestWebhookLifecycle(t *testing.T) {
 	_, err = h.subscribe(ctx, nil, p)
 	require.NoError(t, err)
 	receive(key)
-	exec("INSERT INTO event_event_status_relation(event_id,event_status_id) VALUES(100,1); UPDATE event_event_status_relation SET event_status_id=2 WHERE event_id=100")
+	exec("UPDATE event SET status='accepted' WHERE number=100")
 	response.Store(413)
 	dispatch(true)
 	require.Contains(t, string(receive(key).body), `"status":"accepted"`)

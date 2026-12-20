@@ -188,6 +188,9 @@ type createEventLogArgs struct {
 func (eh *eventActionHandler) createEventLog(args createEventLogArgs) model.EventLog {
 	return model.EventLog{
 		EventId:     eh.event.EventId,
+		FromStatus:  eh.prevStatus,
+		ToStatus:    eh.nextStatus,
+		Actor:       eh.actor,
 		Action:      string(eh.action),
 		MemberId:    args.Id,
 		Description: args.Description,

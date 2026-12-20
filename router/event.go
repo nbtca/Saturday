@@ -3,6 +3,7 @@ package router
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -20,10 +21,8 @@ type EventRouter struct {
 	huma huma.API
 }
 
-func (EventRouter) GetPublicEventById(c context.Context, input *struct {
-	EventID int64 `path:"EventId"`
-}) (*util.CommonResponse[model.PublicEvent], error) {
-	event, err := service.EventServiceApp.GetPublicEventById(input.EventID)
+func (EventRouter) GetPublicEventById(c context.Context, input *EventPathInput) (*util.CommonResponse[model.PublicEvent], error) {
+	event, err := service.EventServiceApp.GetPublicEventById(input.EventId)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -56,7 +55,7 @@ func (er EventRouter) GetEventById(ctx context.Context, input *GetEventByIdInput
 		return nil, err
 	}
 
-	event, err := service.EventServiceApp.GetEventById(input.EventId)
+	event, err := service.EventServiceApp.GetEventByKey(input.EventId)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -481,4 +480,32 @@ var EventRouterApp = EventRouter{}
 
 func canViewEvent(event model.Event, auth *middleware.AuthContext, clientId int64) bool {
 	return service.CanViewEvent(event, model.Identity{Id: auth.ID, Role: auth.Role, ClientId: clientId})
+}
+
+type EventVisibilityInput struct {
+	AdminAuthInput
+	EventPathInput
+}
+
+func (EventRouter) DeleteEvent(_ context.Context, input *EventVisibilityInput) (*struct{}, error) {
+	return changeEventVisibility(input, true)
+}
+
+func (EventRouter) RestoreEvent(_ context.Context, input *EventVisibilityInput) (*struct{}, error) {
+	return changeEventVisibility(input, false)
+}
+
+func changeEventVisibility(input *EventVisibilityInput, deleted bool) (*struct{}, error) {
+	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	if err != nil {
+		return nil, err
+	}
+	err = repo.SetEventDeleted(input.EventId, auth.ID, deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, huma.Error404NotFound("event unavailable")
+	}
+	if err != nil {
+		return nil, huma.Error500InternalServerError("could not change event visibility")
+	}
+	return &struct{}{}, nil
 }

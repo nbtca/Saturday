@@ -113,8 +113,8 @@ func AuthenticateUser(authHeader string, acceptableRoles ...Role) (*AuthContext,
 }
 
 // LoadEvent loads an event by ID
-func LoadEvent(eventId int64) (model.Event, error) {
-	event, err := service.EventServiceApp.GetEventById(eventId)
+func LoadEvent(eventId string) (model.Event, error) {
+	event, err := service.EventServiceApp.GetEventByKey(eventId)
 	if err != nil {
 		return model.Event{}, huma.Error422UnprocessableEntity(err.Error())
 	}

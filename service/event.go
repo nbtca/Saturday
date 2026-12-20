@@ -39,7 +39,11 @@ type ExportMetadata struct {
 }
 
 func (service EventService) GetEventById(id int64) (model.Event, error) {
-	event, err := repo.GetEventById(id)
+	return service.GetEventByKey(fmt.Sprint(id))
+}
+
+func (service EventService) GetEventByKey(key string) (model.Event, error) {
+	event, err := repo.GetEventByKey(key)
 	if err != nil {
 		return model.Event{}, util.
 			MakeServiceError(http.StatusInternalServerError).
@@ -61,7 +65,7 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 	eventsExported := make([]model.EventExported, len(events))
 	for i, v := range events {
 		eventsExported[i] = model.EventExported{
-			EventId:          v.Event.EventId,
+			EventId:          v.Event.Number,
 			MemberId:         v.Member.MemberId.String,
 			EventDescription: v.Event.Problem,
 			MemberName:       v.Member.Name.String,
@@ -200,8 +204,8 @@ func (service EventService) GetClientEvents(f repo.EventFilter, clientId int64) 
 	return repo.GetClientEvents(f, clientId)
 }
 
-func (service EventService) GetPublicEventById(id int64) (model.PublicEvent, error) {
-	event, err := service.GetEventById(id)
+func (service EventService) GetPublicEventById(id string) (model.PublicEvent, error) {
+	event, err := service.GetEventByKey(id)
 	if err != nil {
 		return model.PublicEvent{}, err
 	}
@@ -257,16 +261,12 @@ func (service EventService) GetClientEventsWithCount(f repo.EventFilter, clientI
 }
 
 func (service EventService) CreateEvent(event *model.Event) error {
-	// insert event
-	if err := repo.CreateEvent(event); err != nil {
-		return err
-	}
 	identity := model.Identity{
 		Id:       fmt.Sprint(event.ClientId),
 		ClientId: event.ClientId,
 		Role:     "client",
 	}
-	// insert event status and event log
+	// Persist the repair and its first history entry together.
 	if err := service.Act(event, identity, util.Create); err != nil {
 		return err
 	}
@@ -827,8 +827,14 @@ func (service EventService) Act(event *model.Event, identity model.Identity, act
 	log := handler.Handle()
 
 	// persist event
-	if err := repo.UpdateEvent(event, &log, identity); err != nil {
-		return err
+	var persistErr error
+	if action == util.Create {
+		persistErr = repo.CreateEvent(event, &log)
+	} else {
+		persistErr = repo.UpdateEvent(event, &log)
+	}
+	if persistErr != nil {
+		return persistErr
 	}
 	// append log
 	event.Logs = append(event.Logs, log)

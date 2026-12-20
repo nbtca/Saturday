@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nbtca/saturday/repo"
+	"github.com/nbtca/saturday/router"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
@@ -36,11 +38,9 @@ func TestMCPPostgres(t *testing.T) {
  ('1000000001','Alex',account_for('alex'),'5551234',now(),now()),('1000000002','Kim',account_for('kim'),'',now(),now());
  INSERT INTO user_role(user_id,role_id) VALUES (account_for('alex'),2),(account_for('kim'),4);
  INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('alice'),now(),now()),(account_for('bob'),now(),now());
- INSERT INTO event(event_id,requester_id,model,problem,assignee_id,phone,gmt_create,gmt_modified) VALUES
- (1,account_for('alice'),'Laptop','Screen',member_uuid('1000000001'),'5551234',now(),now()),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now());
- INSERT INTO event_event_status_relation(event_id,event_status_id) VALUES (1,2),(2,1);
- INSERT INTO event_log(event_log_id,event_id,description,gmt_create) VALUES (1,1,'private notes',now());
- INSERT INTO event_event_action_relation(event_log_id,event_action_id) VALUES(1,1);`)
+ INSERT INTO event(number,requester_id,model,problem,assignee_id,phone,gmt_create,gmt_modified,status) VALUES
+ (1,account_for('alice'),'Laptop','Screen',member_uuid('1000000001'),'5551234',now(),now(),'accepted'),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now(),'open');
+ INSERT INTO event_log(event_log_id,event_id,description,gmt_create,action) SELECT 1,id,'private notes',now(),'create' FROM event WHERE number=1;`)
 	require.NoError(t, err)
 	f := newFixture(t)
 	connect := func(sub string) *mcp.ClientSession {
@@ -122,4 +122,27 @@ func TestMCPPostgres(t *testing.T) {
 	testRepairFeed(t, f, db)
 	testRepairTransitions(t, f, db)
 	testWebhookRequests(t, db)
+	t.Run("HTTP ticket identifiers", func(t *testing.T) {
+		var id string
+		require.NoError(t, db.QueryRow("SELECT id FROM event WHERE number=1").Scan(&id))
+		api := router.SetupRouter()
+		for _, key := range []string{"1", id} {
+			res := httptest.NewRecorder()
+			api.ServeHTTP(res, httptest.NewRequest("GET", "/events/"+key, nil))
+			require.Equal(t, 200, res.Code, res.Body.String())
+			var body struct {
+				ID              string
+				Number, EventId int64
+			}
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), &body))
+			require.Equal(t, id, body.ID)
+			require.EqualValues(t, 1, body.Number)
+			require.Equal(t, body.Number, body.EventId)
+		}
+		for method, path := range map[string]string{"DELETE": "/admin/events/" + id, "POST": "/admin/events/1/restore"} {
+			res := httptest.NewRecorder()
+			api.ServeHTTP(res, httptest.NewRequest(method, path, nil))
+			require.Equal(t, 401, res.Code)
+		}
+	})
 }

@@ -9,7 +9,9 @@ import (
 )
 
 type Event struct {
-	EventId           int64         `json:"eventId" db:"event_id"`
+	ID                string        `json:"id" db:"id" format:"uuid"`
+	Number            int64         `json:"number" db:"number"`
+	EventId           int64         `json:"eventId" db:"-"` // Legacy alias of Number.
 	ClientId          int64         `json:"clientId" db:"client_id"`
 	GithubIssueId     sql.NullInt64 `json:"githubIssueId" db:"github_issue_id"`
 	GithubIssueNumber sql.NullInt64 `json:"githubIssueNumber" db:"github_issue_number"`
@@ -40,22 +42,16 @@ func (e Event) ToMarkdown() *md.Markdown {
 	return markdown
 }
 
-type Status struct {
-	StatusId int64  `json:"status_id"`
-	Status   string `json:"status"`
-}
-type EventEventStatusRelation struct {
-	EventStatusId int64 `json:"event_status_id"`
-	EventId       int64 `json:"eventId"`
-}
-
 type EventLog struct {
-	EventLogId  int64  `json:"logId" db:"event_log_id"`
-	EventId     int64  `json:"-" db:"-"`
-	Description string `json:"description"`
-	MemberId    string `json:"memberId" db:"member_id"`
-	Action      string `json:"action"`
-	GmtCreate   string `json:"gmtCreate" db:"gmt_create"`
+	FromStatus  string   `json:"-" db:"from_status"`
+	ToStatus    string   `json:"-" db:"to_status"`
+	Actor       Identity `json:"-" db:"-"`
+	EventLogId  int64    `json:"logId" db:"event_log_id"`
+	EventId     int64    `json:"-" db:"-"`
+	Description string   `json:"description"`
+	MemberId    string   `json:"memberId" db:"member_id"`
+	Action      string   `json:"action"`
+	GmtCreate   string   `json:"gmtCreate" db:"gmt_create"`
 }
 
 type EventPhoto struct {
@@ -67,18 +63,10 @@ type EventPhoto struct {
 	GmtCreate string `json:"gmtCreate" db:"gmt_create"`
 }
 
-type EventActionRelation struct {
-	EventLogId    int64 `json:"event_log_id"`
-	EventActionId int64 `json:"event_action_id"`
-}
-
-type EventAction struct {
-	EventActionId int64  `json:"event_action_id"`
-	Action        string `json:"action"`
-}
-
 type PublicEvent struct {
-	EventId           int64         `json:"eventId" db:"event_id"`
+	ID                string        `json:"id" db:"id" format:"uuid"`
+	Number            int64         `json:"number" db:"number"`
+	EventId           int64         `json:"eventId" db:"-"` // Legacy alias of Number.
 	ClientId          int64         `json:"clientId" db:"client_id"`
 	Model             string        `json:"model"`
 	Problem           string        `json:"problem" db:"event_description"`
@@ -97,6 +85,8 @@ type PublicEvent struct {
 
 func CreatePublicEvent(e Event) PublicEvent {
 	return PublicEvent{
+		ID:                e.ID,
+		Number:            e.Number,
 		EventId:           e.EventId,
 		ClientId:          e.ClientId,
 		Model:             e.Model,
