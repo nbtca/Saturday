@@ -9,7 +9,7 @@ Related projects:
 
 ## MCP server
 
-See [read-only MCP access](docs/mcp.md) for Logto setup, tools and the disposable PostgreSQL test.
+See [read-only MCP access](docs/mcp.md) for Logto setup, the [NBTCA plugin for ChatGPT desktop and Codex](docs/mcp.md#install-the-nbtca-plugin), the repair list UI, new repair events and the disposable PostgreSQL test.
 
 ## Configuration
 

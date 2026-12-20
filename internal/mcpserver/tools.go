@@ -13,8 +13,18 @@ import (
 	"github.com/nbtca/saturday/service"
 )
 
-func tool(name, description string) *mcp.Tool {
-	return &mcp.Tool{Name: name, Description: description, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}
+func tool(name, description string, scopes ...string) *mcp.Tool {
+	if scopes == nil {
+		scopes = []string{}
+	}
+	meta := mcp.Meta{"securitySchemes": []map[string]any{{"type": "oauth2", "scopes": scopes}}}
+	if name == "list_events" || name == "list_my_events" {
+		meta["ui"] = map[string]string{"resourceUri": appURI}
+		meta["openai/outputTemplate"] = appURI
+		meta["openai/toolInvocation/invoking"] = "Finding repairs…"
+		meta["openai/toolInvocation/invoked"] = "Repair list ready"
+	}
+	return &mcp.Tool{Name: name, Description: description, Meta: meta, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}
 }
 
 type Page struct {
@@ -73,9 +83,9 @@ func viewer(ctx context.Context) (model.Identity, error) {
 }
 
 func registerEvents(s *mcp.Server) {
-	mcp.AddTool(s, tool("list_events", "List public repair summaries, newest first."), listEvents)
-	mcp.AddTool(s, tool("list_my_events", "List my assigned repairs as a member or my own requests as a client."), listMine)
-	mcp.AddTool(s, tool("get_event", "Get a repair summary. Owners, assigned members and active members with events:read:all also see action timestamps."), getEvent)
+	mcp.AddTool(s, tool("list_events", "List public repair summaries, newest first.", eventsScope), listEvents)
+	mcp.AddTool(s, tool("list_my_events", "List my assigned repairs as a member or my own requests as a client.", eventsScope), listMine)
+	mcp.AddTool(s, tool("get_event", "Get a repair summary. Owners, assigned members and active members with events:read:all also see action timestamps.", eventsScope), getEvent)
 }
 
 func (q eventQuery) filter() (repo.EventFilter, error) {
@@ -168,8 +178,8 @@ func profile(m model.PublicMember) member {
 }
 
 func registerMembers(s *mcp.Server) {
-	mcp.AddTool(s, tool("list_members", "List public repair members by ID."), listMembers)
-	mcp.AddTool(s, tool("get_member", "Get a public repair member profile."), getMember)
+	mcp.AddTool(s, tool("list_members", "List public repair members by ID.", membersScope), listMembers)
+	mcp.AddTool(s, tool("get_member", "Get a public repair member profile.", membersScope), getMember)
 }
 
 func listMembers(_ context.Context, _ *mcp.CallToolRequest, p Page) (*mcp.CallToolResult, members, error) {

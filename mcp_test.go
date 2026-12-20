@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,7 +94,7 @@ func TestMCPAuth(t *testing.T) {
 	check("", "", 401)
 	check("legacy.jwt.token", "", 401)
 	check("", "https://untrusted.example", 403)
-	for _, invalid := range []jwt.MapClaims{{"iss": "other"}, {"aud": "web-client"}, {"exp": 1}, {"aud": f.origin + "/mcp"}, {"aud": []string{f.origin, "other"}}, {"sub": ""}, {"scope": 123}} {
+	for _, invalid := range []jwt.MapClaims{{"iss": "other"}, {"aud": "web-client"}, {"exp": 1}, {"aud": f.origin + "/mcp"}, {"aud": []string{f.origin, "other"}}, {"sub": ""}, {"sub": "  "}, {"scope": 123}} {
 		check(f.token(t, "client", invalid), "", 401)
 	}
 	check(f.token(t, "client", jwt.MapClaims{"scope": "other"}), "", 403)
@@ -126,19 +127,19 @@ func TestMCPScopes(t *testing.T) {
 	elevated := f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
 	list, err := elevated.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, list.Tools, 3)
+	require.Len(t, list.Tools, 4)
 	_, err = elevated.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
 	require.Error(t, err)
 	s := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "members:read"}))
 	tools, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 2)
+	require.Len(t, tools.Tools, 3)
 	_, err = s.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_events", Arguments: map[string]any{}})
 	require.Error(t, err)
 	events := f.connect(t, f.token(t, "client", jwt.MapClaims{"scope": "events:read"}))
 	tools, err = events.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 3)
+	require.Len(t, tools.Tools, 4)
 	_, err = events.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_members", Arguments: map[string]any{}})
 	require.Error(t, err)
 }
@@ -211,5 +212,55 @@ func TestMCPCIMD(t *testing.T) {
 		names = append(names, tool.Name)
 		require.True(t, tool.Annotations.ReadOnlyHint)
 	}
-	require.ElementsMatch(t, []string{"list_events", "list_my_events", "get_event", "list_members", "get_member"}, names)
+	require.ElementsMatch(t, []string{"get_profile", "list_events", "list_my_events", "get_event", "list_members", "get_member"}, names)
+}
+
+func TestMCPProfile(t *testing.T) {
+	f := newFixture(t)
+	read := func(sub string, claims jwt.MapClaims) map[string]any {
+		t.Helper()
+		s := f.connect(t, f.token(t, sub, claims))
+		list, err := s.ListTools(t.Context(), nil)
+		require.NoError(t, err)
+		var marked []string
+		for _, tool := range list.Tools {
+			if tool.Meta["openai/profile"] != true {
+				continue
+			}
+			marked = append(marked, tool.Name)
+			require.True(t, tool.Annotations.ReadOnlyHint)
+			require.False(t, *tool.Annotations.DestructiveHint)
+			require.False(t, *tool.Annotations.OpenWorldHint)
+			require.Equal(t, []any{map[string]any{"type": "oauth2", "scopes": []any{}}}, tool.Meta["securitySchemes"])
+			require.Equal(t, map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, tool.InputSchema)
+			schema := tool.OutputSchema.(map[string]any)
+			require.Equal(t, []any{"id"}, schema["required"])
+			require.Equal(t, false, schema["additionalProperties"])
+			id := schema["properties"].(map[string]any)["id"].(map[string]any)
+			require.EqualValues(t, 1, id["minLength"])
+			require.Equal(t, `\S`, id["pattern"])
+		}
+		require.Equal(t, []string{"get_profile"}, marked)
+		result, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_profile", Arguments: map[string]any{}})
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		require.Len(t, result.Content, 1)
+		encoded, err := json.Marshal(result.StructuredContent)
+		require.NoError(t, err)
+		require.JSONEq(t, string(encoded), result.Content[0].(*mcp.TextContent).Text)
+		denied, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_profile", Arguments: map[string]any{"id": "another-account"}})
+		require.True(t, err != nil || denied.IsError)
+		return result.StructuredContent.(map[string]any)
+	}
+	alice := read("alice", jwt.MapClaims{"scope": "events:read", "name": " Alice ", "nickname": "Al", "email": "private@example.org"})
+	id := alice["id"].(string)
+	require.NotEmpty(t, strings.TrimSpace(id))
+	require.NotEqual(t, "alice", id)
+	require.Equal(t, map[string]any{"id": id, "name": "Alice", "nickname": "Al"}, alice)
+	renamed := read("alice", jwt.MapClaims{"name": "New label", "nickname": " "})
+	require.Equal(t, map[string]any{"id": id, "name": "New label"}, renamed)
+	bob := read("bob", jwt.MapClaims{"scope": "members:read"})
+	require.Len(t, bob, 1)
+	require.NotEmpty(t, bob["id"])
+	require.NotEqual(t, id, bob["id"])
 }

@@ -51,6 +51,9 @@ func TestMCPPostgres(t *testing.T) {
 		result, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: in})
 		require.NoError(t, err)
 		require.False(t, result.IsError, "%v", result.Content)
+		// The SDK repeats the static server icon in response metadata.
+		// Its base64 bytes can contain "qq" even without a contact field.
+		delete(result.Meta, mcp.MetaKeyServerInfo)
 		raw, err := json.Marshal(result)
 		require.NoError(t, err)
 		for _, field := range []string{"phone", "5551234", "private notes", "clientId", "logtoId", "password", "photos", "logs", "qq"} {
@@ -62,6 +65,7 @@ func TestMCPPostgres(t *testing.T) {
 	}
 	alice, bob := f.authorize(t, "alice"), connect("bob")
 	alex, kim := connect("alex"), f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
+	require.Equal(t, call(alice, "get_profile", args{}), call(connect("alice"), "get_profile", args{}))
 	for _, s := range []*mcp.ClientSession{alex, alice} {
 		mine := call(s, "list_my_events", args{})
 		require.Contains(t, mine, "Laptop")
@@ -114,4 +118,5 @@ func TestMCPPostgres(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM client").Scan(&count))
 	require.Equal(t, 3, count)
+	testRepairFeed(t, f, db)
 }
