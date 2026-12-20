@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -68,13 +69,13 @@ func summary(e model.PublicEvent) event {
 
 func viewer(ctx context.Context) (model.Identity, error) {
 	info := auth.TokenInfoFromContext(ctx)
-	return service.LookupViewer(info.UserID, info.Extra["role"].(string))
+	return service.LookupViewer(info.UserID)
 }
 
 func registerEvents(s *mcp.Server) {
 	mcp.AddTool(s, tool("list_events", "List public repair summaries, newest first."), listEvents)
 	mcp.AddTool(s, tool("list_my_events", "List my assigned repairs as a member or my own requests as a client."), listMine)
-	mcp.AddTool(s, tool("get_event", "Get a repair summary. Owners, assigned members and admins also see action timestamps."), getEvent)
+	mcp.AddTool(s, tool("get_event", "Get a repair summary. Owners, assigned members and active members with events:read:all also see action timestamps."), getEvent)
 }
 
 func (q eventQuery) filter() (repo.EventFilter, error) {
@@ -141,7 +142,8 @@ func getEvent(ctx context.Context, _ *mcp.CallToolRequest, q eventID) (*mcp.Call
 		return nil, detail{}, errors.New("repair unavailable")
 	}
 	out := detail{Event: summary(model.CreatePublicEvent(row))}
-	if service.CanViewEvent(row, user) {
+	readAll := user.Id != "" && slices.Contains(auth.TokenInfoFromContext(ctx).Scopes, allEventsScope)
+	if readAll || service.CanViewEvent(row, user) {
 		for _, log := range row.Logs {
 			out.History = append(out.History, action{log.Action, log.GmtCreate})
 		}

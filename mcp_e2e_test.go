@@ -7,6 +7,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nbtca/saturday/repo"
 	"github.com/spf13/viper"
@@ -41,8 +42,8 @@ func TestMCPPostgres(t *testing.T) {
  INSERT INTO event_event_action_relation(event_log_id,event_action_id) VALUES(1,1);`)
 	require.NoError(t, err)
 	f := newFixture(t)
-	connect := func(sub string, roles ...string) *mcp.ClientSession {
-		return f.connect(t, f.token(t, sub, append([]string{}, roles...), nil))
+	connect := func(sub string) *mcp.ClientSession {
+		return f.connect(t, f.token(t, sub, nil))
 	}
 	type args = map[string]any
 	call := func(s *mcp.ClientSession, name string, in args) string {
@@ -60,7 +61,7 @@ func TestMCPPostgres(t *testing.T) {
 		return string(out)
 	}
 	alice, bob := f.authorize(t, "alice"), connect("bob")
-	alex, kim := connect("alex", "Repair Member"), connect("kim", "Repair Admin")
+	alex, kim := connect("alex"), f.connect(t, f.token(t, "kim", jwt.MapClaims{"scope": "events:read:all"}))
 	for _, s := range []*mcp.ClientSession{alex, alice} {
 		mine := call(s, "list_my_events", args{})
 		require.Contains(t, mine, "Laptop")
@@ -72,7 +73,12 @@ func TestMCPPostgres(t *testing.T) {
 		require.Contains(t, call(s, "get_event", args{"eventId": 1}), "history")
 	}
 	require.NotContains(t, call(bob, "get_event", args{"eventId": 1}), "history")
-	require.NotContains(t, call(connect("alex"), "get_event", args{"eventId": 1}), "history")
+	// Local admins and legacy role claims cannot elevate a basic grant.
+	legacy := f.connect(t, f.token(t, "kim", jwt.MapClaims{"saturday_roles": []string{"Repair Admin"}}))
+	unlinked := f.connect(t, f.token(t, "unlinked", jwt.MapClaims{"scope": "events:read:all"}))
+	for _, session := range []*mcp.ClientSession{connect("kim"), legacy, unlinked} {
+		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
+	}
 	filtered := call(alex, "list_events", args{"status": "accepted", "memberId": "1000000001"})
 	require.Contains(t, filtered, "Laptop")
 	require.NotContains(t, filtered, "Tablet")
@@ -89,10 +95,16 @@ func TestMCPPostgres(t *testing.T) {
 		{alice, "list_events", args{"limit": 51}},
 		{alice, "list_members", args{"offset": 1000001}},
 		{alice, "get_event", args{"eventId": 999}},
-		{connect("unknown", "Repair Member"), "list_my_events", args{}},
 	} {
 		result, err := tc.s.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.input})
 		require.True(t, err != nil || result.IsError)
+	}
+	// Deactivation takes effect even with previously issued tokens.
+	_, err = db.Exec("UPDATE member_role_relation SET role_id = 0 WHERE member_id IN ('1000000001','1000000002')")
+	require.NoError(t, err)
+	for _, session := range []*mcp.ClientSession{alex, kim} {
+		require.JSONEq(t, `{"events":[]}`, call(session, "list_my_events", args{}))
+		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
 	}
 	_, err = db.Exec("INSERT INTO client(client_id,logto_id,gmt_create,gmt_modified) VALUES (3,'bob',now(),now())")
 	require.NoError(t, err)
