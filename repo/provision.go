@@ -40,8 +40,8 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 	}
 	if len(rows) == 0 {
 		_, err = tx.ExecContext(ctx, `INSERT INTO member_profile (student_id, user_id, name, section, alias,
-			password, created_by, gmt_create, gmt_modified) VALUES ($1,account_for($2),$3,$4,$5,
-			gen_random_uuid()::text,$6,now(),now())`, m.MemberId, m.LogtoId, m.Name, m.Section, m.Alias, m.CreatedBy)
+			created_by, gmt_create, gmt_modified) VALUES ($1,account_for($2),$3,$4,$5,
+			$6,now(),now())`, m.MemberId, m.LogtoId, m.Name, m.Section, m.Alias, m.CreatedBy)
 	} else {
 		r := rows[0]
 		if len(rows) != 1 || r.ID != m.MemberId || r.LogtoID != m.LogtoId ||
@@ -51,9 +51,6 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		if r.Role == "member" {
 			role = r.Role
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE member_profile SET
-			password=coalesce(nullif(password,''),gen_random_uuid()::text), gmt_modified=now()
-			WHERE student_id=$1 AND coalesce(password,'')=''`, m.MemberId)
 	}
 	if err != nil {
 		return err

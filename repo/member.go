@@ -10,11 +10,11 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
-var memberFields = []string{"member_id", "alias", "password", "name", "section", "role", "profile",
+var memberFields = []string{"member_id", "alias", "name", "section", "role", "profile",
 	"phone", "qq", "avatar", "created_by", "gmt_create", "gmt_modified"}
 
 func getMemberStatement() squirrel.SelectBuilder {
-	return sq.Select("*").From("member_view")
+	return sq.Select(memberFields...).Columns("logto_id", "github_id", "notification_preferences").From("member_view")
 }
 
 func ExistMember(id string) (bool, error) {
@@ -123,7 +123,6 @@ func UpdateMember(member model.Member) error {
 		Set("alias", member.Alias).
 		Set("name", member.Name).
 		Set("section", member.Section).
-		Set("password", member.Password).
 		Set("profile", member.Profile).
 		Set("phone", member.Phone).
 		Set("qq", member.QQ).
@@ -171,15 +170,14 @@ func UpdateNotificationPreferences(memberId string, preferences model.Notificati
 // GetMembersWithNotificationEnabled returns all members who have enabled a specific notification type
 func GetMembersWithNotificationEnabled(notifType model.NotificationType) ([]model.Member, error) {
 	// Query members where the notification_preferences JSONB contains the notification type set to true
-	jsonPath := string(notifType)
-	query := `
-		SELECT * FROM member_view
-		WHERE notification_preferences->$1 = 'true'::jsonb
-		AND role IN ('member', 'admin')
-	`
-
+	query, args, err := getMemberStatement().
+		Where("notification_preferences->? = 'true'::jsonb", string(notifType)).
+		Where("role IN ('member', 'admin')").ToSql()
+	if err != nil {
+		return nil, err
+	}
 	members := []model.Member{}
-	if err := db.Select(&members, query, jsonPath); err != nil {
+	if err := db.Select(&members, query, args...); err != nil {
 		return []model.Member{}, err
 	}
 	return members, nil

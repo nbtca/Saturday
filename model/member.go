@@ -9,7 +9,6 @@ type Member struct {
 	MemberId                string                  `json:"memberId" db:"member_id"`
 	LogtoId                 string                  `json:"logtoId" db:"logto_id"`
 	Alias                   string                  `json:"alias"`
-	Password                string                  `json:"-"`
 	Name                    string                  `json:"name" `
 	Section                 string                  `json:"section" `
 	Role                    string                  `json:"role"`
@@ -64,7 +63,6 @@ func (np *NotificationPreferences) Scan(value interface{}) error {
 type NullMember struct {
 	MemberId    sql.NullString `json:"memberId" db:"member_id"`
 	Alias       sql.NullString `json:"alias"`
-	Password    sql.NullString `json:"-"`
 	Name        sql.NullString `json:"name" `
 	Section     sql.NullString `json:"section" `
 	Role        sql.NullString `json:"role"`

@@ -34,7 +34,7 @@ func TestProvisionMemberRetryAndConflict(t *testing.T) {
 			t.Fatal(err)
 		}
 		var role string
-		if err := db.Get(&role, "SELECT role FROM member_view WHERE member_id=$1 AND logto_id=$2 AND password<>''", m.MemberId, m.LogtoId); err != nil {
+		if err := db.Get(&role, "SELECT role FROM member_view WHERE member_id=$1 AND logto_id=$2", m.MemberId, m.LogtoId); err != nil {
 			t.Fatal(err)
 		}
 		if active && role != "member" || !active && role != "member_inactive" {

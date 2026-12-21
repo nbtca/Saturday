@@ -30,11 +30,11 @@ has_children: false
 ## API设计
 
 ```javascript
-// private info => contacts,password,adress...
+// private info => contacts, address...
 // ---Member(成员)---
 GET /members // get all members' public info
 GET /members/{member_id} // get a member's public info
-POST /members/token // create token(login)
+GET /member/token/logto // create token(login)
 
 // following requires Authorization in header
 PUT /member/activate // role member_inactive admin_inactive

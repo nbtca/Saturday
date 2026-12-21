@@ -138,28 +138,12 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	}, MemberRouterApp.GetPublicMemberByPage)
 
 	huma.Register(api, huma.Operation{
-		OperationID: "create-token",
-		Method:      http.MethodPost,
-		Path:        "/members/{MemberId}/token",
-		Summary:     "Create token",
-		Tags:        []string{"Member", "Public"},
-	}, MemberRouterApp.CreateToken)
-
-	huma.Register(api, huma.Operation{
 		OperationID: "create-token-via-logto-token",
 		Method:      http.MethodGet,
 		Path:        "/member/token/logto",
 		Summary:     "Create token via logto token",
 		Tags:        []string{"Member", "Public"},
 	}, MemberRouterApp.CreateTokenViaLogtoToken)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "bind-member-logto-id",
-		Method:      http.MethodPatch,
-		Path:        "/members/{MemberId}/logto_id",
-		Summary:     "Bind member logto id",
-		Tags:        []string{"Member", "Public"},
-	}, MemberRouterApp.BindMemberLogtoId)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "create-token-via-wechat",

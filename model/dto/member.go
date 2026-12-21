@@ -31,11 +31,6 @@ type CreateMemberWithLogtoRequest struct {
 	QQ       string `json:"qq" binding:"omitempty,min=5,max=20,numeric"`
 }
 
-type CreateMemberTokenRequest struct {
-	MemberId string `uri:"MemberId" binding:"required,len=10,numeric"`
-	Password string `json:"password" binding:""`
-}
-
 type CreateMemberTokenResponse struct {
 	model.Member
 	Token string `json:"token"`
@@ -55,12 +50,10 @@ type UpdateMemberRequest struct {
 	Profile  string `json:"profile" binding:"omitempty,max=1000"`
 	Phone    string `json:"phone" binding:"omitempty,len=11,numeric"`
 	QQ       string `json:"qq" binding:"omitempty,min=5,max=20,numeric"`
-	Password string `json:"password" binding:"omitempty,max=20"`
 }
 
 type ActivateMemberRequest struct {
 	MemberId string
-	Password string `json:"password" binding:"required,max=50"`
 	Alias    string `json:"alias" binding:"omitempty,max=20"`
 	Profile  string `json:"profile" binding:"omitempty,max=1000"`
 	Phone    string `json:"phone" binding:"omitempty,len=11,numeric"`

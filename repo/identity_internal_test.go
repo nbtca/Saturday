@@ -104,6 +104,9 @@ func TestIdentityMigration(t *testing.T) {
 	require.NoError(t, CreateMember(&newMember))
 	check("creator_id=user_id FROM member_profile WHERE student_id='1000000003'")
 	require.NoError(t, migrate("000014*.up.sql"))
+	require.NoError(t, migrate("000015*.up.sql"))
+	require.NoError(t, migrate("000016*.up.sql"))
+	check("NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('member_profile','member_view') AND column_name='password')")
 	// A legacy repair without a status row must not reappear as an open ticket.
 	check("status='' FROM event_view WHERE number=2")
 	check("status IS NULL FROM event WHERE number=2")
