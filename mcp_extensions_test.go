@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v4"
@@ -62,7 +64,7 @@ func TestMCPExtensions(t *testing.T) {
 	}
 	resources, err := s.ListResources(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, resources.Resources, 1)
+	require.Len(t, resources.Resources, 2)
 	read := &mcp.ReadResourceParams{URI: "ui://nbtca/repairs-v1.html"}
 	app, err := s.ReadResource(t.Context(), read)
 	require.NoError(t, err)
@@ -281,4 +283,38 @@ func testWebhookRequests(t *testing.T, db *sql.DB) {
 	var count int
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM repair_subscription").Scan(&count))
 	require.Zero(t, count)
+}
+
+func TestMCPRepairSkill(t *testing.T) {
+	const uri = "skill://nbtca/repairs/SKILL.md"
+	f := newFixture(t)
+	token := f.token(t, "alice", jwt.MapClaims{"scope": "events:read"})
+	s := f.connect(t, token)
+	require.Contains(t, s.InitializeResult().Capabilities.Extensions, "io.modelcontextprotocol/skills")
+	list := f.extension(t, token, "skills/list", "", object{}, 200)["result"].(object)
+	require.Equal(t, "complete", list["resultType"])
+	require.Equal(t, "private", list["cacheScope"])
+	entries := list["skills"].([]any)
+	require.Len(t, entries, 1)
+	get := f.extension(t, token, "skills/get", "", object{"uri": uri}, 200)["result"].(object)
+	require.Equal(t, entries[0], get["skill"])
+	entry := get["skill"].(object)
+	require.Equal(t, uri, entry["uri"])
+	require.Equal(t, "repairs", entry["frontmatter"].(object)["name"])
+	data, err := os.ReadFile("plugins/nbtca/skills/repairs/SKILL.md")
+	require.NoError(t, err)
+	require.Equal(t, []any{object{"uri": uri, "digest": fmt.Sprintf("sha256:%x", sha256.Sum256(data)), "size": float64(len(data))}}, entry["resources"])
+	read := &mcp.ReadResourceParams{URI: uri}
+	result, err := s.ReadResource(t.Context(), read)
+	require.NoError(t, err)
+	require.Len(t, result.Contents, 1)
+	require.Equal(t, "text/markdown", result.Contents[0].MIMEType)
+	require.Equal(t, string(data), result.Contents[0].Text)
+	bad := f.extension(t, token, "skills/get", "", object{"uri": "skill://unknown/SKILL.md"}, 400)
+	require.EqualValues(t, -32602, bad["error"].(object)["code"])
+	member := f.token(t, "alice", jwt.MapClaims{"scope": "members:read"})
+	restricted := f.connect(t, member)
+	require.NotContains(t, restricted.InitializeResult().Capabilities.Extensions, "io.modelcontextprotocol/skills")
+	_, err = restricted.ReadResource(t.Context(), read)
+	require.Error(t, err)
 }
