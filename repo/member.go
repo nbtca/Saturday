@@ -98,9 +98,10 @@ func SearchMembers(offset, limit uint64, alias string) ([]model.Member, error) {
 func seedUserDisplay(ctx context.Context, tx *sqlx.Tx, m model.Member) error {
 	_, err := tx.ExecContext(ctx, `UPDATE users u
 		SET alias = coalesce(nullif(u.alias,''), $2),
-		    avatar = coalesce(nullif(u.avatar,''), $3)
+		    avatar = coalesce(nullif(u.avatar,''), $3),
+		    bio = coalesce(nullif(u.bio,''), $4)
 		FROM member_profile p WHERE p.user_id=u.id AND p.student_id=$1`,
-		m.MemberId, m.Alias, m.Avatar)
+		m.MemberId, m.Alias, m.Avatar, m.Profile)
 	return err
 }
 
@@ -108,10 +109,10 @@ func CreateMember(member *model.Member) error {
 	member.GmtCreate = util.GetDate()
 	member.GmtModified = util.GetDate()
 	sqlMember, argsMember, _ := sq.Insert("member_profile").Columns(
-		"student_id", "user_id", "name", "section", "profile",
+		"student_id", "user_id", "name", "section",
 		"phone", "qq", "created_by", "gmt_create", "gmt_modified").Values(
 		member.MemberId, squirrel.Expr("account_for(?)", member.LogtoId), member.Name, member.Section,
-		member.Profile, member.Phone, member.QQ, member.CreatedBy,
+		member.Phone, member.QQ, member.CreatedBy,
 		member.GmtCreate, member.GmtModified).ToSql()
 	conn, err := db.Beginx()
 	if err != nil {
@@ -135,7 +136,6 @@ func UpdateMember(member model.Member) error {
 		Set("github_id", member.GithubId).
 		Set("name", member.Name).
 		Set("section", member.Section).
-		Set("profile", member.Profile).
 		Set("phone", member.Phone).
 		Set("qq", member.QQ).
 		Set("gmt_modified", util.GetDate()).
@@ -149,9 +149,9 @@ func UpdateMember(member model.Member) error {
 		return err
 	}
 	// Binding can move the profile onto an existing client account.
-	if _, err = conn.Exec(`UPDATE users u SET alias=$2, avatar=$3
+	if _, err = conn.Exec(`UPDATE users u SET alias=$2, avatar=$3, bio=$4
 		FROM member_profile p WHERE p.user_id=u.id AND p.student_id=$1`,
-		member.MemberId, member.Alias, member.Avatar); err != nil {
+		member.MemberId, member.Alias, member.Avatar, member.Profile); err != nil {
 		return err
 	}
 	if _, err = conn.Exec(sql, args...); err != nil {

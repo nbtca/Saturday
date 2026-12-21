@@ -102,6 +102,14 @@ func TestIdentityMigration(t *testing.T) {
 	require.NoError(t, migrate("000018*.up.sql"))
 	check("to_regclass('public.setting') IS NULL")
 
+	db.MustExec("UPDATE member_profile SET profile='Original' WHERE student_id='1000000002'")
+	require.NoError(t, migrate("000019*.up.sql"))
+	check("bio='Original' FROM users WHERE id=member_uuid('1000000002')")
+	db.MustExec("UPDATE users SET bio='Revised' WHERE id=member_uuid('1000000002')")
+	require.NoError(t, migrate("000019*.down.sql"))
+	check("profile='Revised' FROM member_profile WHERE student_id='1000000002'")
+	require.NoError(t, migrate("000019*.up.sql"))
+
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}
@@ -111,6 +119,7 @@ func TestIdentityMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Updated", m.Alias)
 	require.Equal(t, "/new.png", m.Avatar)
+	require.Equal(t, "Revised", m.Profile)
 	m.LogtoId = client.LogtoId
 	require.NoError(t, UpdateMember(m))
 	check("closer_id=(SELECT id FROM users WHERE logto_id='bind') FROM event WHERE number=1")
@@ -119,6 +128,7 @@ func TestIdentityMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, memberID)
 	require.Equal(t, client.ClientId, clientID)
+	m.Profile = "New biography"
 	m.Role = "member"
 	m.Alias, m.Avatar = "Edited", "/edited.png"
 	require.NoError(t, UpdateMember(m))
@@ -150,6 +160,7 @@ func TestIdentityMigration(t *testing.T) {
 	require.Equal(t, memberID, got.MemberId)
 	require.NotNil(t, got.Member)
 	require.Equal(t, "Edited", got.Member.Alias)
+	require.Equal(t, "New biography", got.Member.Profile)
 	require.Equal(t, "/edited.png", got.Member.Avatar)
 	require.Len(t, got.Logs, 2)
 	// Legacy CHAR(10) log IDs retain their padding even for empty values.
