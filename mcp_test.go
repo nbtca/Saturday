@@ -20,6 +20,7 @@ import (
 	"github.com/nbtca/saturday/internal/mcpserver"
 	"github.com/nbtca/saturday/router"
 	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 )
@@ -92,7 +93,11 @@ func TestMCPAuth(t *testing.T) {
 		require.NoError(t, err)
 		defer res.Body.Close()
 		require.Equal(t, status, res.StatusCode)
-		if status == 401 {
+		if status == 401 || (status == 403 && origin == "") {
+			require.NotContains(t, res.Header.Get("WWW-Authenticate"), "scope=")
+			if status == 403 {
+				require.Contains(t, res.Header.Get("WWW-Authenticate"), `error="insufficient_scope"`)
+			}
 			require.Contains(t, res.Header.Get("WWW-Authenticate"), f.origin+"/.well-known/oauth-protected-resource")
 		}
 	}
@@ -163,6 +168,7 @@ func (f *fixture) authorize(t *testing.T, subject string) *mcp.ClientSession {
 			"token_endpoint_auth_methods_supported": []string{"none"},
 		})
 	})
+	// The issuer grants only the read scopes even when the client requests all five.
 	access := f.token(t, subject, nil)
 	f.oauth.HandleFunc("/oidc/token", func(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("resource") != f.origin || r.FormValue("client_id") != clientID || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != r.FormValue("code") {
@@ -170,7 +176,7 @@ func (f *fixture) authorize(t *testing.T, subject string) *mcp.ClientSession {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 3600})
+		json.NewEncoder(w).Encode(map[string]any{"access_token": access, "token_type": "Bearer", "expires_in": 3600, "scope": "events:read members:read"})
 	})
 	for _, allow := range []bool{false, true} {
 		handler, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
@@ -181,7 +187,8 @@ func (f *fixture) authorize(t *testing.T, subject string) *mcp.ClientSession {
 					return nil, err
 				}
 				q := u.Query()
-				if q.Get("client_id") != clientID || q.Get("resource") != f.origin || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback || (q.Get("scope") != "events:read members:read" && q.Get("scope") != "members:read events:read") {
+				assert.ElementsMatch(t, []string{"events:read", "events:write", "events:admin", "events:contact", "members:read"}, strings.Fields(q.Get("scope")))
+				if q.Get("client_id") != clientID || q.Get("resource") != f.origin || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != callback {
 					return nil, errors.New("invalid authorization request")
 				}
 				if !allow {

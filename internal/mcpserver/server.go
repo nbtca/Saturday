@@ -94,8 +94,8 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 		servers[p] = transport
 		return transport, nil
 	}
-	// Clients may otherwise request every advertised scope, including write and admin.
-	challenge := `resource_metadata="` + origin + metadataPath + `", scope="` + eventsScope + " " + membersScope + `"`
+	// Let clients discover scopes from the protected resource metadata.
+	challenge := `resource_metadata="` + origin + metadataPath + `"`
 	requireToken := auth.RequireBearerToken(verifier(issuer, origin), &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: origin + metadataPath,
 	})

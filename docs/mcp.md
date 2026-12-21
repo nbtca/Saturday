@@ -26,7 +26,7 @@ The official Go MCP client v1.9.1 connects over HTTP to the Saturday router. It 
 
    Saturday checks the space-separated `scope` claim. Role names are managed in Logto. Keep these scopes off machine-to-machine roles. Saturday trusts the issuer to restrict them to users. It verifies the signature, expiration, issuer, subject and sole audience. Use short token lifetimes because grants persist until expiry.
 
-2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. Allow additional scopes only on trusted registered apps and request them explicitly. The initial Bearer challenge suggests the two basic scopes.
+2. In **Applications → Third-party apps**, enable [Dynamic App](https://docs.logto.io/integrate-logto/third-party-applications/dynamic-apps) with provider SSRF protection enabled. Its permission ceiling applies to every dynamic client in the tenant. Allow only `events:read` and `members:read` by default. Allow additional scopes only on trusted registered apps. The Bearer challenge points to protected resource metadata without specifying a scope. Clients may request all five advertised scopes. Check how Logto handles requests exceeding the app or user grants before rollout.
 3. For a client without CIMD, register a public third-party application with the client's exact callback URL, authorization code flow and PKCE. Grant the appropriate scopes and enter that client ID in the MCP client.
 4. Set the following Saturday environment variables and restart the API. Replace the example issuer host. The origin is the external API origin without a path. HTTP is allowed only on loopback.
 
@@ -57,7 +57,7 @@ curl -i -X POST "$MCP_ORIGIN/mcp"
 claude mcp add --transport http saturday "$MCP_ORIGIN/mcp"
 ```
 
-Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and verify no tools can run. Reconnect, verify the client host on the consent page and approve read access. Ask for your assigned repairs and compare the IDs with Saturday. Record the Logto and client versions when validating a deployment. Repeat with a client account and an events-only grant. The member tools should then be absent. Verify that an admin with only basic scopes cannot see an unrelated repair’s history. Reauthorize a local admin with both `events:read` and `events:admin` and verify that history appears.
+Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and verify no tools can run. Reconnect, verify the client host on the consent page and review the requested scopes and approve only the intended access. Ask for your assigned repairs and compare the IDs with Saturday. Record the Logto and client versions when validating a deployment. Repeat with a client account and an events-only grant. The member tools should then be absent. Verify that an admin with only basic scopes cannot see an unrelated repair’s history. Reauthorize a local admin with both `events:read` and `events:admin` and verify that history appears.
 
 | Scope | Tool | Result |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1
 
 Apply migration 000015 before serving these tools. All API instances must use the migrated schema. Back up the database before rolling back. Rollback removes revision counters, retry receipts, private feedback and the new subscription history. Existing public filters continue to work. Stop new servers before running the down migration.
 
-Keep the initial challenge read-only. Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read`. Tool discovery combines grants with current local membership. Ownership, assignment and state are checked for each ticket. A scope alone never grants an admin role.
+Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read`. Tool discovery combines grants with current local membership. Ownership, assignment and state are checked for each ticket. A scope alone never grants an admin role.
 
 | Additional permission | Tools | Access |
 | --- | --- | --- |
