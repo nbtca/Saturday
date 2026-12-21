@@ -34,14 +34,36 @@ func TestMCPPostgres(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	_, err = db.Exec(`
- INSERT INTO member_profile(student_id,alias,user_id,phone,gmt_create,gmt_modified) VALUES
- ('1000000001','Alex',account_for('alex'),'5551234',now(),now()),('1000000002','Kim',account_for('kim'),'',now(),now());
+ INSERT INTO users(logto_id,alias,avatar) VALUES ('alex','Alex','/alex.png'),('kim','Kim','');
+ INSERT INTO member_profile(student_id,user_id,phone,gmt_create,gmt_modified) VALUES
+ ('1000000001',account_for('alex'),'5551234',now(),now()),('1000000002',account_for('kim'),'',now(),now());
  INSERT INTO user_role(user_id,role_id) VALUES (account_for('alex'),2),(account_for('kim'),4);
  INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('alice'),now(),now()),(account_for('bob'),now(),now());
  INSERT INTO event(number,requester_id,model,problem,assignee_id,phone,gmt_create,gmt_modified,status) VALUES
  (1,account_for('alice'),'Laptop','Screen',member_uuid('1000000001'),'5551234',now(),now(),'accepted'),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now(),'open');
  INSERT INTO event_log(event_log_id,event_id,description,gmt_create,action) SELECT 1,id,'private notes',now(),'create' FROM event WHERE number=1;`)
 	require.NoError(t, err)
+	t.Run("Home member display fields", func(t *testing.T) {
+		api := router.SetupRouter()
+		type display struct{ MemberID, Alias, Avatar string }
+		want := display{"1000000001", "Alex", "/alex.png"}
+		get := func(path string, target any) {
+			t.Helper()
+			res := httptest.NewRecorder()
+			api.ServeHTTP(res, httptest.NewRequest("GET", path, nil))
+			require.Equal(t, 200, res.Code, path)
+			require.NoError(t, json.Unmarshal(res.Body.Bytes(), target))
+		}
+		var members []display
+		get("/members", &members)
+		require.Contains(t, members, want)
+		var member display
+		get("/members/1000000001", &member)
+		require.Equal(t, want, member)
+		var event struct{ Member display }
+		get("/events/1", &event)
+		require.Equal(t, want, event.Member)
+	})
 	f := newFixture(t)
 	connect := func(sub string) *mcp.ClientSession {
 		return f.connect(t, f.token(t, sub, nil))
