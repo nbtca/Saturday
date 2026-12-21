@@ -12,13 +12,25 @@ import (
 
 const appURI = "ui://nbtca/repairs-v1.html"
 
+//go:embed widget.css
+var widgetCSS string
+
 //go:embed repairs.html
 var appTemplate string
 
 var iconURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(plugins.NBTCAIcon)
-var appHTML = strings.Replace(appTemplate, "{{iconURI}}", iconURI, 1)
+var appHTML = widgetHTML(appTemplate)
+
+func widgetHTML(template string) string {
+	return strings.NewReplacer(
+		"/* widget.css */", widgetCSS,
+		"/* i18n.js */", widgetScript(),
+		"{{iconURI}}", iconURI,
+	).Replace(template)
+}
 
 func registerApp(s *mcp.Server, origin string) {
+	s.AddReceivingMiddleware(localizeToolList)
 	const mime = "text/html;profile=mcp-app"
 	meta := mcp.Meta{
 		"ui": map[string]any{"domain": origin, "prefersBorder": true,
