@@ -106,6 +106,15 @@ Each Logto account represents one profile. Saturday derives the opaque ID from t
 
 Existing tokens work without the optional `name` and `nickname` claims. To show labels, configure optional signed user access token claims for the shared API audience in Logto and reconnect. Blank labels are omitted. The tool does not return email addresses, roles, internal IDs or the raw Logto subject. Treat display labels as untrusted text.
 
+## Load the repairs skill over MCP
+
+Clients with `events:read` can discover the [MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills) under `capabilities.extensions["io.modelcontextprotocol/skills"]` without installing the plugin.
+
+1. Call `skills/list` to discover `repairs`, or call `skills/get` with `{"uri":"skill://nbtca/repairs/SKILL.md"}` to fetch its metadata directly.
+2. Call `resources/read` with the same URI to fetch the Markdown. Verify its byte length and SHA-256 digest against the manifest before loading it.
+
+The server embeds the [plugin skill](../plugins/nbtca/skills/repairs/SKILL.md) at build time. Rebuild and redeploy Saturday after editing that file. Clients without Skills support can still read the Markdown as an ordinary resource. Loading the skill grants no additional tool permissions.
+
 ## Install the NBTCA plugin
 
 The [repository marketplace](../.agents/plugins/marketplace.json) offers [nbtca](../plugins/nbtca/) with the remote Saturday server and a [repair lookup skill](../plugins/nbtca/skills/repairs/SKILL.md). It connects to `https://api.nbtca.space/mcp`. Deploy the server and verify discovery above before connecting. For a different deployment, change the URL in `plugins/nbtca/mcp.json` before installation. The plugin uses the server's OAuth discovery and contains no credentials.

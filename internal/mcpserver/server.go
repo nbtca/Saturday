@@ -61,6 +61,7 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 		caps := &mcp.ServerCapabilities{}
 		if p.events {
 			caps.AddExtension("io.modelcontextprotocol/events", nil)
+			caps.AddExtension("io.modelcontextprotocol/skills", nil)
 		}
 		s := mcp.NewServer(&mcp.Implementation{
 			Name: "saturday", Version: "1.3.0",
@@ -71,6 +72,9 @@ func Mount(r chi.Router, origin, logto string, hooks *Webhooks) error {
 			registerEvents(s)
 			registerRepairs(s, p, origin)
 			registerApp(s, origin)
+			if err := registerRepairSkill(s); err != nil {
+				return nil, err
+			}
 			if err := mcp.AddReceivingCustomMethod(s, "events/list", hooks.listTypes); err != nil {
 				return nil, err
 			}
