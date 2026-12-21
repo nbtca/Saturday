@@ -113,7 +113,7 @@ func ApplyRepair(ctx context.Context, c RepairCommand, prepare func(*model.Event
 		err = tx.QueryRow("SELECT client_id FROM client_profile c JOIN users u ON u.id=c.user_id WHERE u.logto_id=$1 FOR SHARE", c.Subject).Scan(&actor.ClientId)
 	default:
 		err = tx.QueryRow(`SELECT p.student_id,u.alias,r.role FROM users u JOIN member_profile p ON u.id=p.user_id JOIN user_role ur USING(user_id) JOIN role r USING(role_id)
- WHERE u.logto_id=$1 AND r.role IN ('admin','member') FOR SHARE`, c.Subject).Scan(&actor.Id, &actor.Member.Alias, &actor.Role)
+ WHERE u.logto_id=$1 AND p.deleted_at IS NULL AND r.role IN ('admin','member') FOR SHARE`, c.Subject).Scan(&actor.Id, &actor.Member.Alias, &actor.Role)
 	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

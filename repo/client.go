@@ -63,7 +63,7 @@ func CreateClient(client *model.Client) error {
 func FindAccountLinks(subject string) (string, int64, error) {
 	var member sql.NullString
 	var client sql.NullInt64
-	err := db.QueryRow(`SELECT CASE WHEN r.role IN ('member','admin') THEN p.student_id END, c.client_id
+	err := db.QueryRow(`SELECT CASE WHEN p.deleted_at IS NULL AND r.role IN ('member','admin') THEN p.student_id END, c.client_id
 		FROM users u
 		LEFT JOIN client_profile c ON c.user_id = u.id
 		LEFT JOIN member_profile p ON p.user_id = u.id

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"net/http"
 
 	"github.com/nbtca/saturday/model"
@@ -52,24 +53,30 @@ func (service *MemberService) GetMemberByGithubId(githubId string) (model.Member
 	}
 }
 
-func (service *MemberService) GetPublicMemberById(id string) (model.PublicMember, error) {
-	member, err := service.GetMemberById(id)
+func (service *MemberService) GetPublicMemberById(id string, viewer model.Identity) (model.PublicMember, error) {
+	if id == "" {
+		return model.PublicMember{}, sql.ErrNoRows
+	}
+	rows, err := repo.SearchMembers(0, 1, "", id, viewer)
 	if err != nil {
 		return model.PublicMember{}, err
 	}
-	return model.CreatePublicMember(member), nil
+	if len(rows) == 0 {
+		return model.PublicMember{}, sql.ErrNoRows
+	}
+	return model.CreatePublicMember(rows[0]), nil
 }
 
-func (service *MemberService) GetPublicMembers(offset uint64, limit uint64) ([]model.PublicMember, error) {
-	members, err := repo.GetMembers(offset, limit)
+func (service *MemberService) GetPublicMembers(offset uint64, limit uint64, viewer model.Identity) ([]model.PublicMember, error) {
+	members, err := repo.SearchMembers(offset, limit, "", "", viewer)
 	if err != nil {
 		return nil, err
 	}
-	var publicMembers []model.PublicMember
-	for _, member := range members {
-		publicMembers = append(publicMembers, model.CreatePublicMember(member))
+	result := make([]model.PublicMember, len(members))
+	for i, m := range members {
+		result[i] = model.CreatePublicMember(m)
 	}
-	return publicMembers, nil
+	return result, nil
 }
 
 func (service *MemberService) GetMembers(offset uint64, limit uint64) ([]model.Member, error) {
@@ -107,7 +114,7 @@ func (service *MemberService) CreateMember(member *model.Member) error {
 }
 
 func (service *MemberService) CreateToken(member model.Member) (string, error) {
-	res, err := util.CreateToken(util.Payload{Who: member.MemberId, Member: member, Role: member.Role})
+	res, err := util.CreateToken(util.Payload{Who: member.UserID, Role: member.Role})
 	return res, err
 }
 

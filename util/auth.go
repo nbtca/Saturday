@@ -9,16 +9,14 @@ import (
 
 	"github.com/MicahParks/keyfunc"
 	"github.com/golang-jwt/jwt/v4"
-	"github.com/nbtca/saturday/model"
 )
 
 // TODO gen key
 var key = []byte(genKey())
 
 type Payload struct {
-	Who    string
-	Member model.Member
-	Role   string
+	Who  string
+	Role string
 }
 
 type Claims struct {

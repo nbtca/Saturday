@@ -37,6 +37,7 @@ func TestMCPPostgres(t *testing.T) {
  INSERT INTO users(logto_id,alias,avatar) VALUES ('alex','Alex','/alex.png'),('kim','Kim','');
  INSERT INTO member_profile(student_id,user_id,phone,gmt_create,gmt_modified) VALUES
  ('1000000001',account_for('alex'),'5551234',now(),now()),('1000000002',account_for('kim'),'',now(),now());
+ UPDATE member_profile SET visibility='public' WHERE student_id IN ('1000000001','1000000002');
  INSERT INTO user_role(user_id,role_id) VALUES (account_for('alex'),2),(account_for('kim'),4);
  INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('alice'),now(),now()),(account_for('bob'),now(),now());
  INSERT INTO event(number,requester_id,model,problem,assignee_id,phone,gmt_create,gmt_modified,status) VALUES
@@ -64,6 +65,7 @@ func TestMCPPostgres(t *testing.T) {
 		get("/events/1", &event)
 		require.Equal(t, want, event.Member)
 	})
+	t.Run("Membership lifecycle", func(t *testing.T) { testMembershipLifecycle(t, db) })
 	f := newFixture(t)
 	connect := func(sub string) *mcp.ClientSession {
 		return f.connect(t, f.token(t, sub, nil))

@@ -13,7 +13,7 @@ import (
 )
 
 var memberFields = []string{"member_id", "alias", "name", "section", "role", "profile",
-	"phone", "qq", "avatar", "created_by", "gmt_create", "gmt_modified"}
+	"phone", "qq", "avatar", "created_by", "gmt_create", "gmt_modified", "user_id", "visibility", "join_year", "deleted_at"}
 
 func getMemberStatement() squirrel.SelectBuilder {
 	return sq.Select(memberFields...).Columns("logto_id", "github_id", "notification_preferences").From("member_view")
@@ -32,8 +32,21 @@ func ExistMember(id string) (bool, error) {
 	return true, nil
 }
 
+func GetActiveMemberByUserID(id string) (model.Member, error) {
+	if !uuidPattern.MatchString(id) {
+		return model.Member{}, sql.ErrNoRows
+	}
+	query, args, err := getMemberStatement().Where("user_id=? AND deleted_at IS NULL", id).ToSql()
+	if err != nil {
+		return model.Member{}, err
+	}
+	var member model.Member
+	err = db.Get(&member, query, args...)
+	return member, err
+}
+
 func GetMemberById(id string) (model.Member, error) {
-	statement, args, _ := getMemberStatement().Where(squirrel.Eq{"member_id": id}).ToSql()
+	statement, args, _ := getMemberStatement().Where(squirrel.Eq{"member_id": id}).Where("deleted_at IS NULL").ToSql()
 	member := model.Member{}
 	if err := db.Get(&member, statement, args...); err != nil {
 		if err == sql.ErrNoRows {
@@ -46,7 +59,7 @@ func GetMemberById(id string) (model.Member, error) {
 
 func GetMemberIdByLogtoId(logtoId string) (sql.NullString, error) {
 	var memberId sql.NullString
-	s, args, _ := sq.Select("member_id").From("member_view").Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
+	s, args, _ := sq.Select("member_id").From("member_view").Where("deleted_at IS NULL").Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
 	err := db.Get(&memberId, s, args...)
 	if err != nil {
 		return sql.NullString{}, err
@@ -55,7 +68,7 @@ func GetMemberIdByLogtoId(logtoId string) (sql.NullString, error) {
 }
 
 func GetMemberByLogtoId(logtoId string) (model.Member, error) {
-	statement, args, _ := getMemberStatement().Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
+	statement, args, _ := getMemberStatement().Where("deleted_at IS NULL").Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
 	member := model.Member{}
 	if err := db.Get(&member, statement, args...); err != nil {
 		if err == sql.ErrNoRows {
@@ -66,7 +79,7 @@ func GetMemberByLogtoId(logtoId string) (model.Member, error) {
 	return member, nil
 }
 func GetMemberByGithubId(githubId string) (model.Member, error) {
-	statement, args, _ := getMemberStatement().Where(squirrel.Eq{"github_id": githubId}).ToSql()
+	statement, args, _ := getMemberStatement().Where("deleted_at IS NULL").Where(squirrel.Eq{"github_id": githubId}).ToSql()
 	member := model.Member{}
 	if err := db.Get(&member, statement, args...); err != nil {
 		if err == sql.ErrNoRows {
@@ -78,10 +91,26 @@ func GetMemberByGithubId(githubId string) (model.Member, error) {
 }
 
 func GetMembers(offset uint64, limit uint64) ([]model.Member, error) {
-	return SearchMembers(offset, limit, "")
+	return readMembers(getMemberStatement(), offset, limit, "")
 }
-func SearchMembers(offset, limit uint64, alias string) ([]model.Member, error) {
-	stat := getMemberStatement()
+
+// Apply visibility before pagination and alias search, including direct lookups.
+func SearchMembers(offset, limit uint64, alias, id string, viewer model.Identity) ([]model.Member, error) {
+	stat := getMemberStatement().Where("deleted_at IS NULL AND role IN ('member','admin')")
+	switch viewer.Role {
+	case "admin":
+	case "member":
+		stat = stat.Where("(visibility IN ('public','members') OR member_id=?)", viewer.Id)
+	default:
+		stat = stat.Where("visibility='public'")
+	}
+	if id != "" {
+		stat = stat.Where("member_id=?", id)
+	}
+	return readMembers(stat, offset, limit, alias)
+}
+
+func readMembers(stat squirrel.SelectBuilder, offset, limit uint64, alias string) ([]model.Member, error) {
 	if alias != "" {
 		stat = stat.Where("strpos(lower(alias),lower(?))>0", alias)
 	}
@@ -134,6 +163,7 @@ func CreateMember(member *model.Member) error {
 func UpdateMember(member model.Member) error {
 	sql, args, _ := sq.Update("member_profile").
 		Set("github_id", member.GithubId).
+		Set("visibility", member.Visibility).
 		Set("name", member.Name).
 		Set("section", member.Section).
 		Set("phone", member.Phone).
@@ -189,7 +219,7 @@ func GetMembersWithNotificationEnabled(notifType model.NotificationType) ([]mode
 	// Query members where the notification_preferences JSONB contains the notification type set to true
 	query, args, err := getMemberStatement().
 		Where("notification_preferences->? = 'true'::jsonb", string(notifType)).
-		Where("role IN ('member', 'admin')").ToSql()
+		Where("deleted_at IS NULL AND role IN ('member', 'admin')").ToSql()
 	if err != nil {
 		return nil, err
 	}

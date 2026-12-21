@@ -123,8 +123,8 @@ func provisionRepairMember(ctx context.Context, memberID, name, section, actor s
 		return huma.Error409Conflict("This account is a repair administrator")
 	}
 	alias := user.UserName
-	if alias == "" || len([]rune(alias)) > 50 {
-		alias = memberID
+	if alias == "" || strings.Contains(alias, memberID) || len([]rune(alias)) > 50 {
+		alias = "Volunteer"
 	}
 	member := model.Member{MemberId: memberID, LogtoId: user.Id, Name: name, Section: section, Alias: alias, CreatedBy: actor}
 	save := func(active bool) error {

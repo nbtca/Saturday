@@ -29,7 +29,7 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		Role    string
 	}
 	err = tx.SelectContext(ctx, &rows, `SELECT member_id, coalesce(logto_id,'') AS logto_id,
-		coalesce(name,'') AS name, coalesce(section,'') AS section, role
+		coalesce(name,'') AS name, coalesce(section,'') AS section, CASE WHEN deleted_at IS NULL THEN role ELSE 'deleted' END AS role
 		FROM member_view WHERE member_id=$1 OR logto_id=$2`, m.MemberId, m.LogtoId)
 	if err != nil {
 		return err

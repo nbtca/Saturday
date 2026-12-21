@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net/http"
 
@@ -16,10 +17,18 @@ import (
 
 type MemberRouter struct{}
 
+func directoryViewer(ctx context.Context) model.Identity {
+	auth := middleware.GetAuthContext(ctx)
+	if auth == nil {
+		return model.Identity{}
+	}
+	return middleware.CreateIdentityFromAuth(auth)
+}
+
 func (MemberRouter) GetPublicMemberById(ctx context.Context, input *struct {
 	MemberId string `path:"MemberId" maxLength:"10" example:"2333333333" doc:"Name to greet"`
 }) (*util.CommonResponse[model.PublicMember], error) {
-	member, err := service.MemberServiceApp.GetPublicMemberById(input.MemberId)
+	member, err := service.MemberServiceApp.GetPublicMemberById(input.MemberId, directoryViewer(ctx))
 	if err != nil {
 		return nil, huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	}
@@ -29,7 +38,7 @@ func (MemberRouter) GetPublicMemberById(ctx context.Context, input *struct {
 func (MemberRouter) GetPublicMemberByPage(ctx context.Context, input *struct {
 	dto.PageRequest
 }) (*util.CommonResponse[[]model.PublicMember], error) {
-	members, err := service.MemberServiceApp.GetPublicMembers(input.Offset, input.Limit)
+	members, err := service.MemberServiceApp.GetPublicMembers(input.Offset, input.Limit, directoryViewer(ctx))
 	if err != nil {
 		return nil, huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	}
@@ -232,7 +241,9 @@ func (MemberRouter) Update(ctx context.Context, input *UpdateMemberInput) (*util
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	// TODO simplify
+	if input.Body.Visibility != "" {
+		member.Visibility = input.Body.Visibility
+	}
 	if input.Body.Alias != "" {
 		member.Alias = input.Body.Alias
 	}
@@ -336,3 +347,36 @@ func (MemberRouter) UpdateNotificationPreferences(ctx context.Context, input *Up
 }
 
 var MemberRouterApp = new(MemberRouter)
+
+type MembershipStateInput struct {
+	AdminAuthInput
+	UserID string `path:"MemberId" format:"uuid"`
+}
+
+func changeMembership(ctx context.Context, input *MembershipStateInput, deleted bool) (*struct{}, error) {
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, middleware.Admin)
+	if err != nil {
+		return nil, err
+	}
+	actor, ok := auth.Member.(model.Member)
+	if !ok || actor.UserID == input.UserID {
+		return nil, huma.Error403Forbidden("another administrator is required")
+	}
+	err = repo.SetMembershipDeleted(ctx, input.UserID, actor.UserID, deleted)
+	switch err {
+	case nil:
+		return nil, nil
+	case repo.ErrActiveAssignments:
+		return nil, huma.Error409Conflict(err.Error())
+	case sql.ErrNoRows:
+		return nil, huma.Error404NotFound("member unavailable")
+	default:
+		return nil, huma.Error500InternalServerError("cannot change membership")
+	}
+}
+func deleteMembership(ctx context.Context, input *MembershipStateInput) (*struct{}, error) {
+	return changeMembership(ctx, input, true)
+}
+func restoreMembership(ctx context.Context, input *MembershipStateInput) (*struct{}, error) {
+	return changeMembership(ctx, input, false)
+}

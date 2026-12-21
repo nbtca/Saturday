@@ -32,7 +32,8 @@ func RepairOccurrences(ctx context.Context, f RepairFilter, after, through int64
 		err := db.SelectContext(ctx, &rows, `SELECT j.position,j.name,j.event_number AS event_id,j.member_id,j.status,j.occurred_at
  FROM repair_journal j JOIN event e ON j.event_id=e.id
  JOIN users u ON u.id=split_part($1,':',1)::uuid
- LEFT JOIN user_role ur ON ur.user_id=u.id LEFT JOIN role r USING(role_id)
+ LEFT JOIN member_profile p ON p.user_id=u.id AND p.deleted_at IS NULL
+ LEFT JOIN user_role ur ON ur.user_id=p.user_id LEFT JOIN role r USING(role_id)
  WHERE e.deleted_at IS NULL AND j.name=$2 AND j.position>$3 AND j.position<=$4
  AND ($5::bigint=0 OR j.event_number=$5) AND ($6::text='' OR j.status=$6)
  AND encode(sha256(convert_to(u.logto_id,'UTF8')),'hex')=split_part($1,':',2)

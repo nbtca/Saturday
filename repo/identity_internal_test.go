@@ -110,6 +110,11 @@ func TestIdentityMigration(t *testing.T) {
 	check("profile='Revised' FROM member_profile WHERE student_id='1000000002'")
 	require.NoError(t, migrate("000019*.up.sql"))
 
+	require.NoError(t, migrate("000020*.up.sql"))
+	check("visibility='public' FROM member_view WHERE member_id='1000000001'")
+	check("visibility='private' FROM member_view WHERE member_id='1000000002'")
+	require.NoError(t, migrate("000020*.down.sql"))
+	require.NoError(t, migrate("000020*.up.sql"))
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}
@@ -129,6 +134,7 @@ func TestIdentityMigration(t *testing.T) {
 	require.Empty(t, memberID)
 	require.Equal(t, client.ClientId, clientID)
 	m.Profile = "New biography"
+	m.Visibility = "public"
 	m.Role = "member"
 	m.Alias, m.Avatar = "Edited", "/edited.png"
 	require.NoError(t, UpdateMember(m))

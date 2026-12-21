@@ -240,7 +240,7 @@ type memberQuery struct {
 	Query string `json:"query,omitempty" jsonschema:"Part of the member alias"`
 }
 
-func listMembers(_ context.Context, _ *mcp.CallToolRequest, p memberQuery) (*mcp.CallToolResult, members, error) {
+func listMembers(ctx context.Context, _ *mcp.CallToolRequest, p memberQuery) (*mcp.CallToolResult, members, error) {
 	limit, err := p.bounds()
 	if err != nil {
 		return nil, members{}, err
@@ -248,7 +248,11 @@ func listMembers(_ context.Context, _ *mcp.CallToolRequest, p memberQuery) (*mcp
 	if len(p.Query) > 200 || strings.ContainsRune(p.Query, 0) {
 		return nil, members{}, errors.New("use a shorter alias")
 	}
-	rows, err := repo.SearchMembers(p.Offset, limit, strings.TrimSpace(p.Query))
+	user, err := viewer(ctx)
+	if err != nil {
+		return nil, members{}, err
+	}
+	rows, err := repo.SearchMembers(p.Offset, limit, strings.TrimSpace(p.Query), "", user)
 	if err != nil {
 		return nil, members{}, errors.New("could not list members")
 	}
@@ -259,11 +263,15 @@ func listMembers(_ context.Context, _ *mcp.CallToolRequest, p memberQuery) (*mcp
 	return nil, out, nil
 }
 
-func getMember(_ context.Context, _ *mcp.CallToolRequest, q memberID) (*mcp.CallToolResult, member, error) {
+func getMember(ctx context.Context, _ *mcp.CallToolRequest, q memberID) (*mcp.CallToolResult, member, error) {
 	if len(q.ID) == 0 || len(q.ID) > 10 {
 		return nil, member{}, errors.New("invalid member ID")
 	}
-	row, err := service.MemberServiceApp.GetPublicMemberById(q.ID)
+	user, err := viewer(ctx)
+	if err != nil {
+		return nil, member{}, err
+	}
+	row, err := service.MemberServiceApp.GetPublicMemberById(q.ID, user)
 	if err != nil {
 		return nil, member{}, errors.New("member unavailable")
 	}

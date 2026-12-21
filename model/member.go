@@ -3,9 +3,14 @@ package model
 import (
 	"database/sql"
 	"encoding/json"
+	"time"
 )
 
 type Member struct {
+	UserID                  string                  `json:"userId" db:"user_id"`
+	Visibility              string                  `json:"visibility"`
+	JoinYear                *int                    `json:"joinYear,omitempty" db:"join_year"`
+	DeletedAt               *time.Time              `json:"deletedAt,omitempty" db:"deleted_at"`
 	MemberId                string                  `json:"memberId" db:"member_id"`
 	LogtoId                 string                  `json:"logtoId" db:"logto_id"`
 	Alias                   string                  `json:"alias"`
@@ -61,6 +66,10 @@ func (np *NotificationPreferences) Scan(value interface{}) error {
 }
 
 type NullMember struct {
+	UserID      sql.NullString `db:"user_id"`
+	Visibility  sql.NullString
+	JoinYear    *int           `db:"join_year"`
+	DeletedAt   *time.Time     `db:"deleted_at"`
 	MemberId    sql.NullString `json:"memberId" db:"member_id"`
 	Alias       sql.NullString `json:"alias"`
 	Name        sql.NullString `json:"name" `
@@ -80,7 +89,7 @@ func (nm NullMember) Member() *Member {
 	if !nm.MemberId.Valid {
 		return nil
 	}
-	return &Member{
+	return &Member{UserID: nm.UserID.String, Visibility: nm.Visibility.String, JoinYear: nm.JoinYear, DeletedAt: nm.DeletedAt,
 		MemberId:    nm.MemberId.String,
 		Alias:       nm.Alias.String,
 		Role:        nm.Role.String,
@@ -96,19 +105,12 @@ func (nm NullMember) Member() *Member {
 }
 
 func (nm NullMember) PublicMember() *PublicMember {
-	if !nm.MemberId.Valid {
+	m := nm.Member()
+	if m == nil || m.DeletedAt != nil || m.Visibility != "public" || (m.Role != "member" && m.Role != "admin") {
 		return nil
 	}
-	return &PublicMember{
-		MemberId:    nm.MemberId.String,
-		Alias:       nm.Alias.String,
-		Role:        nm.Role.String,
-		Profile:     nm.Profile.String,
-		Avatar:      nm.Avatar.String,
-		CreatedBy:   nm.CreatedBy.String,
-		GmtCreate:   nm.GmtCreate.String,
-		GmtModified: nm.GmtModified.String,
-	}
+	public := CreatePublicMember(*m)
+	return &public
 }
 
 type MemberRoleRelation struct {
@@ -121,6 +123,9 @@ type Role struct {
 }
 
 type PublicMember struct {
+	UserID      string `json:"userId"`
+	JoinYear    *int   `json:"joinYear,omitempty"`
+	Bio         string `json:"bio"`
 	MemberId    string `json:"memberId" db:"member_id"`
 	Alias       string `json:"alias"`
 	Role        string `json:"role"`
@@ -132,7 +137,7 @@ type PublicMember struct {
 }
 
 func CreatePublicMember(m Member) PublicMember {
-	return PublicMember{
+	return PublicMember{UserID: m.UserID, JoinYear: m.JoinYear, Bio: m.Profile,
 		MemberId:    m.MemberId,
 		Alias:       m.Alias,
 		Role:        m.Role,

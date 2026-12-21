@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"errors"
+	"github.com/nbtca/saturday/repo"
 	"net/http"
 	"slices"
 	"strings"
@@ -103,63 +105,47 @@ func RequireAuth(acceptableRoles ...Role) func(huma.Context, func(huma.Context))
 
 // authenticateToken handles token authentication (extracted from AuthenticateUser)
 func authenticateToken(authHeader string) (*AuthContext, error) {
-	// Handle legacy JWT token (used by wechat mini app)
-	if len(strings.Split(authHeader, ".")) > 1 {
-		tokenParsed, claims, err := util.ParseToken(authHeader)
-		if err != nil || !tokenParsed.Valid {
-			return nil, err
+	denied := errors.New("account unavailable")
+	if strings.Count(authHeader, ".") == 2 {
+		if token, claims, err := util.ParseToken(authHeader); err == nil && token.Valid {
+			if claims.Role == "client" {
+				return &AuthContext{ID: claims.Who, Role: "client", IsLegacyJWT: true}, nil
+			}
+			// Do not trust a role in a previously issued session after removal.
+			m, err := repo.GetActiveMemberByUserID(claims.Who)
+			if err != nil || m.Role != claims.Role {
+				return nil, denied
+			}
+			return &AuthContext{ID: m.MemberId, Member: m, Role: m.Role, IsLegacyJWT: true}, nil
 		}
-
-		return &AuthContext{
-			ID:          claims.Who,
-			Member:      claims.Member,
-			Role:        claims.Role,
-			IsLegacyJWT: true,
-		}, nil
 	}
-
-	// Strip bearer prefix
 	tokenStr, err := util.GetTokenString(authHeader)
 	if err != nil {
-		return nil, err
+		return nil, denied
 	}
-
-	// Fetch user info from Logto
-	userinfo, err := service.LogtoServiceApp.FetchUserInfo(tokenStr)
+	info, err := service.LogtoServiceApp.FetchUserInfo(tokenStr)
+	if err != nil || info.Sub == "" {
+		return nil, denied
+	}
+	auth := &AuthContext{User: AuthContextUser{UserInfo: info, Role: []string{"client"}}, Role: "client"}
+	if !slices.Contains(info.Roles, "Repair Member") && !slices.Contains(info.Roles, "Repair Admin") {
+		return auth, nil
+	}
+	m, err := repo.GetMemberByLogtoId(info.Sub)
 	if err != nil {
-		return nil, err
+		return nil, denied
 	}
-
-	// Determine user roles
-	var role string
-	userRoles := []string{"client"}
-	if slices.Contains(userinfo.Roles, "Repair Admin") {
-		userRoles = append(userRoles, "admin")
-		role = "admin"
+	// Client capabilities survive membership removal, even with stale provider roles.
+	if m.Role != "admin" && m.Role != "member" {
+		return auth, nil
 	}
-	if slices.Contains(userinfo.Roles, "Repair Member") {
-		userRoles = append(userRoles, "member")
-		if role == "" {
-			role = "member"
-		}
+	auth.ID, auth.Member, auth.Role = m.MemberId, m, "member"
+	auth.User.Role = append(auth.User.Role, "member")
+	if m.Role == "admin" && slices.Contains(info.Roles, "Repair Admin") {
+		auth.Role = "admin"
+		auth.User.Role = append(auth.User.Role, "admin")
 	}
-
-	member, err := service.MemberServiceApp.GetMemberByLogtoId(userinfo.Sub)
-	if err != nil {
-		return nil, err
-	}
-
-	user := AuthContextUser{
-		Role:     userRoles,
-		UserInfo: userinfo,
-	}
-
-	return &AuthContext{
-		User:   user,
-		ID:     member.MemberId,
-		Member: member,
-		Role:   role,
-	}, nil
+	return auth, nil
 }
 
 // AuthenticateUserWithContext is an updated version that uses context-based auth when available

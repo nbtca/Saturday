@@ -228,6 +228,8 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	}, EventRouterApp.Cancel)
 
 	// Member authenticated endpoints
+	huma.Register(api, huma.Operation{OperationID: "delete-membership", Method: http.MethodDelete, Path: "/members/{MemberId}", Tags: []string{"Member", "Admin"}}, deleteMembership)
+	huma.Register(api, huma.Operation{OperationID: "restore-membership", Method: http.MethodPost, Path: "/members/{MemberId}/restore", Tags: []string{"Member", "Admin"}}, restoreMembership)
 	huma.Register(api, huma.Operation{
 		OperationID: "activate-member",
 		Method:      http.MethodPatch,
