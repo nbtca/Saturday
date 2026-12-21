@@ -22,10 +22,15 @@ var iconURI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(plugi
 var appHTML = widgetHTML(appTemplate)
 
 func widgetHTML(template string) string {
-	return strings.NewReplacer("/* widget.css */", widgetCSS, "{{iconURI}}", iconURI).Replace(template)
+	return strings.NewReplacer(
+		"/* widget.css */", widgetCSS,
+		"/* i18n.js */", widgetScript(),
+		"{{iconURI}}", iconURI,
+	).Replace(template)
 }
 
 func registerApp(s *mcp.Server, origin string) {
+	s.AddReceivingMiddleware(localizeToolList)
 	const mime = "text/html;profile=mcp-app"
 	meta := mcp.Meta{
 		"ui": map[string]any{"domain": origin, "prefersBorder": true,

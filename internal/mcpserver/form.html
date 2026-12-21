@@ -4,7 +4,7 @@
     name="viewport"
     content="width=device-width, initial-scale=1"
   />
-  <title>Repair request</title>
+  <title data-i18n="request"></title>
   <style>
     /* widget.css */
     main { padding: 16px }
@@ -15,7 +15,7 @@
       gap: 16px;
       grid-template-columns: minmax(0, 1fr);
     }
-    form, section, [role=status]:not(:empty) { margin-top: 16px }
+    form, section, [role=status]:has(span:not(:empty)) { margin-top: 16px }
     p, small, figcaption { font-size: 13px; color: var(--muted); font-weight: 400 }
     p { overflow-wrap: anywhere }
     #public p { margin: 0 4px 10px }
@@ -87,43 +87,44 @@
     }
   </style>
   <main>
-    <h2>Repair request</h2>
+    <h2 data-i18n="request"></h2>
     <section hidden></section>
     <form hidden>
       <div id="public">
-        <p>Device model and issue are public and may appear on GitHub. Leave out personal details.</p>
+        <p data-i18n="privacy"></p>
         <div class="group">
-          <label>Device model<input name="model" placeholder="Optional" maxlength="40" /></label>
-          <label>Issue<textarea name="problem" required maxlength="500" rows="2"></textarea></label>
+          <label><span data-i18n="model"></span><input name="model" data-placeholder="optional" maxlength="40" /></label>
+          <label><span data-i18n="problem"></span><textarea name="problem" required maxlength="500" rows="2"></textarea></label>
         </div>
       </div>
       <div>
-        <h3>Private contact details</h3>
+        <h3 data-i18n="private"></h3>
         <div class="group">
-          <label>Callback number<input name="phone" type="tel" placeholder="Phone number" required pattern="[0-9]{5,11}" autocomplete="tel" /></label>
-          <label>QQ<input name="qq" placeholder="Optional" inputmode="numeric" pattern="[0-9]{5,20}" /></label>
-          <label class="preference">Contact me by
+          <label><span data-i18n="callback"></span><input name="phone" type="tel" data-placeholder="phoneNumber" required pattern="[0-9]{5,11}" autocomplete="tel" /></label>
+          <label>QQ<input name="qq" data-placeholder="optional" inputmode="numeric" pattern="[0-9]{5,20}" /></label>
+          <label class="preference"><span data-i18n="preference"></span>
             <select name="contactPreference">
-              <option value="phone">Phone</option>
+              <option value="phone" data-i18n="phone"></option>
               <option value="qq">QQ</option>
             </select>
           </label>
         </div>
       </div>
       <div class="actions">
-        <small>Submitting creates a requester profile if needed and may send notifications.</small>
-        <button>Submit repair</button>
+        <small data-i18n="notice"></small>
+        <button data-i18n="submit"></button>
       </div>
     </form>
     <div id="contact" class="group" hidden>
-      <small></small><strong></strong><button class="secondary">Copy</button>
+      <small></small><strong></strong><button class="secondary" data-i18n="copy"></button>
     </div>
-    <p role="status">Connecting…</p>
+    <p role="status"><span data-i18n="connecting"></span> <span id="detail"></span></p>
   </main>
   <script>
+    /* i18n.js */
     const widget = document.querySelector("main"),
       form = document.querySelector("form"),
-      statusLine = document.querySelector("[role=status]"),
+      statusLine = document.querySelector("[role=status] span"),
       button = form.querySelector("button");
     const send = (msg) => parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
     let requestId,
@@ -132,22 +133,40 @@
     form.elements.contactPreference.onchange = () => {
       form.elements.qq.required =
         form.elements.contactPreference.value === "qq";
-      form.elements.qq.placeholder = form.elements.qq.required ? "QQ number" : "Optional";
+      form.elements.qq.dataset.placeholder = form.elements.qq.required ? "qqNumber" : "optional";
+      translate(form.elements.qq);
+      validate(form.elements.qq);
     };
+    function validate(field) {
+      field.setCustomValidity("");
+      if (field.validity.valueMissing) field.setCustomValidity(t("required"));
+      if (field.validity.patternMismatch) field.setCustomValidity(t(field.name + "Error"));
+    }
+    form.addEventListener("invalid", e => validate(e.target), true);
+    form.addEventListener("input", e => validate(e.target));
+    addEventListener("localechange", () => {
+      for (const field of form.elements) validate(field);
+    });
     const gallery = document.querySelector("section");
+    function showError(data, key) {
+      message(statusLine, key);
+      const detail = data.result?.content?.[0]?.text || data.error?.message;
+      document.querySelector("#detail").textContent = detail || "";
+    }
+    const heading = document.querySelector("h2");
     function showGallery(result) {
       const { eventId, version, photoIds, editable } = result.structuredContent;
       gallery.hidden = false;
       gallery.replaceChildren();
-      document.querySelector("h2").textContent =
-        "Repair #" + eventId + " · Photos";
-      statusLine.textContent = photoIds.length + " of 20 photos";
+      message(heading, "photos", { id: eventId });
+      message(statusLine, "count", { count: photoIds.length });
       function change(name, extra) {
         if (pending) return;
+        document.querySelector("#detail").textContent = "";
         pending = true;
         for (const el of gallery.querySelectorAll("button,input"))
           el.disabled = true;
-        statusLine.textContent = "Saving…";
+        message(statusLine, "saving");
         send({
           id: 3,
           method: "tools/call",
@@ -164,23 +183,25 @@
       }
       photoIds.forEach((photoId, i) => {
         const img = document.createElement("img");
-        img.alt = "Repair photo #" + photoId;
+        img.dataset.alt = "photoAlt";
+        substitutions.set(img, { id: photoId });
+        translate(img);
         img.referrerPolicy = "no-referrer";
         if (result._meta?.urls?.[i]) img.src = result._meta.urls[i];
         const figure = document.createElement("figure");
         figure.className = "group";
         const caption = document.createElement("figcaption");
         const label = document.createElement("small");
-        label.textContent = "Photo #" + photoId;
+        message(label, "photo", { id: photoId });
         caption.append(label);
         figure.append(img, caption);
         gallery.append(figure);
         if (!editable) return;
         const remove = document.createElement("button");
         remove.className = "remove";
-        remove.textContent = "Remove";
+        message(remove, "remove");
         remove.onclick = () => {
-          remove.textContent = "Confirm permanent removal of #" + photoId;
+          message(remove, "confirm", { id: photoId });
           remove.onclick = () => change("remove_repair_photo", { photoId });
         };
         caption.append(remove);
@@ -194,20 +215,21 @@
       picker.className = "picker group";
       const choose = document.createElement("button");
       choose.className = "secondary";
-      choose.textContent = "Choose photo";
+      message(choose, "choose");
       choose.onclick = () => input.click();
       const fileName = document.createElement("small");
       fileName.setAttribute("aria-live", "polite");
       const add = document.createElement("button");
-      add.textContent = "Upload photo";
+      message(add, "upload");
       input.onchange = () => {
         add.disabled = !input.files.length;
-        fileName.textContent = input.files[0]?.name || "JPEG or WebP, up to 5 MiB";
+        message(fileName, input.files.length ? "" : "fileHint");
+        if (input.files.length) fileName.textContent = input.files[0].name;
       };
       add.onclick = () => {
         const file = input.files[0];
-        if (!file || file.size > 5 * 1024 * 1024) {
-          statusLine.textContent = "Choose a JPEG or WebP up to 5 MiB.";
+        if (!file || !["image/jpeg", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+          message(statusLine, "fileError");
           return;
         }
         const reader = new FileReader();
@@ -233,9 +255,10 @@
         args.eventId = editing.eventId;
         args.expectedVersion = editing.version;
       }
+      document.querySelector("#detail").textContent = "";
       pending = true;
       for (const field of form.elements) field.disabled = true;
-      statusLine.textContent = "Submitting…";
+      message(statusLine, "submitting");
       send({
         id: 2,
         method: "tools/call",
@@ -247,6 +270,7 @@
     };
     addEventListener("message", ({ source, data }) => {
       if (source !== parent || data?.jsonrpc !== "2.0") return;
+      if (data.id === 1 && !data.result) message(statusLine, "connectError");
       if (data.id === 1 && data.result) {
         send({ method: "ui/notifications/initialized", params: {} });
         new ResizeObserver(() =>
@@ -259,53 +283,56 @@
       if (data.method === "ui/notifications/tool-result") {
         const r = data.params,
           v = r?.structuredContent;
-        if (v?.photoIds) {
+        if (r?.isError) {
+          message(statusLine, "loadError");
+        } else if (v?.photoIds) {
           showGallery(r);
         } else if (v?.channel) {
           form.hidden = true;
-          document.querySelector("h2").textContent = "Requester contact";
+          message(heading, "contact");
           const contact = document.querySelector("#contact");
           const value = r._meta?.contact;
           const copy = contact.querySelector("button");
           contact.hidden = false;
-          contact.querySelector("small").textContent = v.channel === "qq" ? "QQ" : "Phone";
-          contact.querySelector("strong").textContent = value || "Unavailable";
-          statusLine.textContent = "";
+          const channel = contact.querySelector("small");
+          message(channel, v.channel === "qq" ? "" : "phone");
+          if (v.channel === "qq") channel.textContent = "QQ";
+          const number = contact.querySelector("strong");
+          message(number, value ? "" : "unavailable");
+          if (value) number.textContent = value;
+          message(statusLine, "");
           copy.hidden = !value;
           copy.onclick = async () => {
             try {
               await navigator.clipboard.writeText(value);
-              statusLine.textContent = "Copied.";
+              message(statusLine, "copied");
             } catch {
-              statusLine.textContent = "Select the number to copy it manually.";
+              message(statusLine, "manual");
             }
           };
         } else if (v?.eventId && v?.version && !pending) {
           editing = v;
-          document.querySelector("h2").textContent =
-            "Replace contact details · #" + v.eventId;
+          message(heading, "edit", { id: v.eventId });
           document.querySelector("#public").hidden = true;
           document.querySelector("h3").hidden = true;
           form.elements.problem.required = false;
-          form.querySelector("small").textContent =
-            "These details replace your previous phone and QQ. Leave QQ blank to clear it.";
-          button.textContent = "Save contact details";
+          message(form.querySelector("small"), "replace");
+          message(button, "save");
           form.hidden = false;
-          statusLine.textContent = "";
+          message(statusLine, "");
         } else if (v?.problem && !pending) {
           form.elements.model.value = v.model || "";
           form.elements.problem.value = v.problem;
+          validate(form.elements.problem);
           form.hidden = false;
-          statusLine.textContent = "";
+          message(statusLine, "");
         }
       }
       if (data.id === 3 && pending) {
         pending = false;
         if (data.result?.structuredContent?.photoIds) showGallery(data.result);
         else
-          statusLine.textContent =
-            data.result?.content?.[0]?.text ||
-            "Photo change unconfirmed. Reopen the gallery.";
+          showError(data, "photoError");
       }
       if (data.id === 2 && pending) {
         pending = false;
@@ -313,14 +340,10 @@
         if (id) {
           form.reset();
           form.hidden = true;
-          statusLine.textContent = editing
-            ? "Updated contact details for #" + id
-            : "Filed repair #" + id + ". You can follow its status in chat.";
+          message(statusLine, editing ? "saved" : "filed", { id });
         } else {
           for (const field of form.elements) field.disabled = false;
-          statusLine.textContent =
-            data.result?.content?.[0]?.text ||
-            "Submission unconfirmed. Retry without editing to avoid duplicates.";
+          showError(data, "submitError");
         }
       }
     });

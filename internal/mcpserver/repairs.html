@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NBTCA repairs</title>
+<title data-i18n="list"></title>
 <style>
 /* widget.css */
 #repairs { padding:16px }
@@ -36,21 +36,33 @@ p { color:inherit; font-size:14px; margin:0 0 6px; white-space:pre-wrap }
 footer { padding-bottom:12px }
 </style>
 <div id="repairs">
-<header><img src="{{iconURI}}" alt="" width="32" height="32"><h1>NBTCA repairs</h1><small aria-live="polite"></small></header>
+<header><img src="{{iconURI}}" alt="" width="32" height="32"><h1 data-i18n="list"></h1><small aria-live="polite"></small></header>
 <div class="search">
   <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
     <circle cx="8" cy="8" r="6"/><path d="M12.5 12.5 18 18" stroke-linecap="round"/>
   </svg>
-  <input type="search" placeholder="Search repairs" aria-label="Find a repair on this page" hidden>
+  <input type="search" data-placeholder="search" data-aria="searchLabel" hidden>
 </div>
-<main class="group">Loading…</main>
+<main class="group" data-i18n="loading"></main>
 </div>
 <script>
+/* i18n.js */
 const widget = document.querySelector("#repairs");
 const main = document.querySelector("main");
 const search = document.querySelector("input");
 const count = document.querySelector("small");
 let repairs = [];
+function statusLabel(status) {
+  return Object.hasOwn(messages.en, "status." + status) ? t("status." + status) : status;
+}
+function formatDate(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+addEventListener("localechange", () => {
+  if (repairs.length) render();
+});
 function element(tag, text) {
   const el = document.createElement(tag);
   el.textContent = text;
@@ -59,20 +71,25 @@ function element(tag, text) {
 function render() {
   const term = search.value.trim().toLowerCase();
   const rows = repairs.filter(r =>
-    ["#" + r.eventId, r.model, r.problem, r.status, r.memberId].join(" ").toLowerCase().includes(term));
+    ["#" + r.eventId, r.model, r.problem, r.status, statusLabel(r.status), r.memberId].join(" ").toLowerCase().includes(term));
   count.textContent = rows.length + " / " + repairs.length;
-  main.replaceChildren();
-  if (!rows.length) main.textContent = repairs.length ? "No matches on this page." : "No repairs found.";
+  const expanded = new Set(Array.from(main.querySelectorAll("details[open]"), el => el.dataset.id));
+  message(main, rows.length ? "" : repairs.length ? "noMatches" : "empty");
   for (const r of rows) {
     const card = document.createElement("details");
+    card.dataset.id = r.eventId;
+    card.open = expanded.has(card.dataset.id);
     const title = document.createElement("summary");
-    const status = element("span", r.status.charAt(0).toUpperCase() + r.status.slice(1));
+    const status = element("span", statusLabel(r.status));
     status.dataset.status = r.status;
-    const device = element("strong", r.model || "Repair");
+    const device = element("strong", r.model || t("repair"));
     device.append(element("small", "#" + r.eventId));
     title.append(device, status);
     card.append(title, element("p", r.problem),
-      element("footer", (r.memberId ? "Member " + r.memberId : "Unassigned") + " · Updated " + r.updated));
+      element("footer", t("updated", {
+        assignee: r.memberId ? t("member", { id: r.memberId }) : t("unassigned"),
+        date: formatDate(r.updated)
+      })));
     main.append(card);
   }
 }
@@ -85,7 +102,7 @@ addEventListener("message", ({source, data}) => {
   if (source !== parent || data?.jsonrpc !== "2.0") return;
   if (data.id === 1 && !ready) {
     if (!data.result) {
-      main.textContent = "Could not connect to the app host.";
+      message(main, "connectError");
       return;
     }
     ready = true;
@@ -101,7 +118,7 @@ addEventListener("message", ({source, data}) => {
       repairs = [];
       count.textContent = "";
       search.hidden = true;
-      main.textContent = "Could not load repairs.";
+      message(main, "listError");
       return;
     }
     search.hidden = !repairs.length;

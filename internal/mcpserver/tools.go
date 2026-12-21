@@ -22,8 +22,8 @@ func tool(name, description string, scopes ...string) *mcp.Tool {
 	if name == "list_events" || name == "list_my_events" {
 		meta["ui"] = map[string]string{"resourceUri": appURI}
 		meta["openai/outputTemplate"] = appURI
-		meta["openai/toolInvocation/invoking"] = "Finding repairs…"
-		meta["openai/toolInvocation/invoked"] = "Repair list ready"
+		meta["openai/toolInvocation/invoking"] = locales["en"]["invoking"]
+		meta["openai/toolInvocation/invoked"] = locales["en"]["invoked"]
 	}
 	return &mcp.Tool{Name: name, Description: description, Meta: meta, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}}
 }
