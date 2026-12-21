@@ -122,57 +122,12 @@ GET /members
 
 ## 创建成员 Token 已完成
 
-接受维修人员 ID 及密码两个参数，若密码正确，则返回对应的维修人员信息以及令牌，若缺少参数，参数类型错误，密码错误或用户不存在则返回相应的错误信息。
+使用已绑定的 Logto 账号获取成员信息及令牌。
 
+```http
+GET /member/token/logto
+Authorization: Bearer <Logto access token>
 ```
-POST /members/{memberId}/token
-```
-
-#### 参数
-
-| 名称     | 类型   | in   | 描述 |
-| -------- | ------ | ---- | ---- |
-| memberId | string | path | 学号 |
-| password | string | body | 密码 |
-
-#### 示例
-
-##### 请求
-
-```
-POST /members/2333333333
-
-{
-  "password": "123456"
-}
-```
-
-##### 响应
-
-```
-{
-  "memberId": "2333333333",
-  "alias": "滑稽",
-  "name": "滑稽",
-  "section": "计算机233",
-  "role": "member",
-  "profile": "relaxing",
-  "phone": "12356839487",
-  "qq": "123456",
-  "avatar": "",
-  "createdBy": "0000000000",
-  "gmtCreate": "2022-04-23 15:49:59",
-  "gmtModified": "2022-04-30 17:29:46",
-  "token": "not implemented"
-}
-```
-
-#### Http 状态码
-
-| HTTP Status Code | 描述                 |
-| ---------------- | -------------------- |
-| 200              | OK                   |
-| 422              | Unprocessable Entity |
 
 ## 获取认证成员信息 已完成
 通过请求 Header 中 Authorization 字段获取成员信息，返回相应的成员详细信息，若认证失败或认证身份不为member，则返回相应的错误信息。
@@ -223,12 +178,11 @@ GET /member
 
 ## 成员激活 
 
-- 成员在初次设定密码后激活
 - member_inactive=>member
 - admin_inactive=>admin
 
 ```
-PATCH /member/active
+PATCH /member/activate
 ```
 
 #### 参数
@@ -236,7 +190,6 @@ PATCH /member/active
 | 名称           | 类型   | in     | 描述 |
 | -------------- | ------ | ------ | ---- |
 | Authorization  | string | header |      |
-| password       | string | body   | 密码 |
 | alias `可选`   | string | body   | 昵称 |
 | phone `可选`   | string | body   |      |
 | qq `可选`      | string | body   |      |
@@ -247,13 +200,12 @@ PATCH /member/active
 ##### 请求
 
 ```
-PATCH /member/active
+PATCH /member/activate
 
 {
   "alias": "滑稽",
   "phone": "12356839487",
-  "qq": "123456",
-  "password":"123456"
+  "qq": "123456"
 }
 ```
 
@@ -301,7 +253,6 @@ PUT /member
 | qq `可选`       | string  | body   |      |
 | avatar `可选`   | string  | body   | 头像 |
 | profile `可选`  | string  | body   | 简介 |
-| password `可选` | string  | body   | 密码 |
 
 #### 示例
 

@@ -29,3 +29,17 @@ func TestOversizedUploadIsRejectedBeforeAuth(t *testing.T) {
 		t.Errorf("status=%d body=%s", res.Code, res.Body.String())
 	}
 }
+
+func TestMemberAuthContract(t *testing.T) {
+	router := SetupRouter()
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/openapi.json", nil))
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"/member/token/logto"`) {
+		t.Fatal("expected Logto exchange in OpenAPI")
+	}
+	for _, removed := range []string{`"/members/{MemberId}/token"`, `"/members/{MemberId}/logto_id"`, `"password"`} {
+		if strings.Contains(res.Body.String(), removed) {
+			t.Errorf("legacy member authentication still advertised: %s", removed)
+		}
+	}
+}

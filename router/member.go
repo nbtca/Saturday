@@ -60,29 +60,6 @@ func (MemberRouter) GetMemberById(ctx context.Context, input *GetMemberInput) (*
 	return util.MakeCommonResponse(member), nil
 }
 
-func (MemberRouter) CreateToken(ctx context.Context, input *struct {
-	MemberId string `path:"MemberId" maxLength:"10" example:"2333333333" doc:"Member Id"`
-	Body     struct {
-		Password string `json:"password"`
-	}
-}) (*util.CommonResponse[dto.CreateMemberTokenResponse], error) {
-	member, err := service.MemberServiceApp.GetMemberById(input.MemberId)
-	if err != nil {
-		return nil, huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	}
-	if member.Password != input.Body.Password {
-		return nil, huma.NewError(http.StatusUnprocessableEntity, "Invalid password")
-	}
-	token, err := service.MemberServiceApp.CreateToken(member)
-	if err != nil {
-		return nil, huma.NewError(http.StatusUnprocessableEntity, err.Error())
-	}
-	return util.MakeCommonResponse(dto.CreateMemberTokenResponse{
-		Member: member,
-		Token:  token,
-	}), nil
-}
-
 func (MemberRouter) CreateTokenViaLogtoToken(c context.Context, input *struct {
 	Authorization string `header:"Authorization"`
 }) (*util.CommonResponse[dto.CreateMemberTokenResponse], error) {
@@ -227,7 +204,6 @@ func (MemberRouter) Activate(ctx context.Context, input *ActivateMemberInput) (*
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	member.Password = input.Body.Password
 	if input.Body.Alias != "" {
 		member.Alias = input.Body.Alias
 	}
@@ -272,43 +248,6 @@ func (MemberRouter) Update(ctx context.Context, input *UpdateMemberInput) (*util
 	if input.Body.Profile != "" {
 		member.Profile = input.Body.Profile
 	}
-	if input.Body.Password != "" {
-		member.Password = input.Body.Password
-	}
-	err = service.MemberServiceApp.UpdateMember(member)
-	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
-	}
-	return util.MakeCommonResponse(member), nil
-}
-
-func (MemberRouter) BindMemberLogtoId(c context.Context, input *struct {
-	MemberId      string `path:"MemberId" maxLength:"10" example:"2333333333" doc:"Member Id"`
-	Authorization string `header:"Authorization"`
-	Body          struct {
-		Password string `json:"password"`
-	}
-}) (*util.CommonResponse[model.Member], error) {
-	member, err := service.MemberServiceApp.GetMemberById(input.MemberId)
-	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
-	}
-	if member.Password != input.Body.Password {
-		return nil, huma.NewError(http.StatusUnprocessableEntity, "Invalid password")
-	}
-
-	user, err := service.LogtoServiceApp.FetchUserByToken(input.Authorization)
-	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
-	}
-	if user.Id == "" {
-		return nil, huma.Error422UnprocessableEntity("Invalid token: id missing")
-	}
-	if member.LogtoId != "" {
-		return nil, huma.Error422UnprocessableEntity("Validation Failed: member logtoId already bound")
-	}
-
-	member.LogtoId = user.Id
 	err = service.MemberServiceApp.UpdateMember(member)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
