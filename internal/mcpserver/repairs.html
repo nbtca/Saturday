@@ -4,33 +4,49 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NBTCA repairs</title>
 <style>
-:root { color-scheme: light dark; font: 14px/1.5 system-ui,sans-serif;
-  --muted:light-dark(#586578,#afbdcd); --line:light-dark(#dce2e9,#39434e);
-  --accent:light-dark(#086554,#76dfbf) }
-body { margin:0; padding:16px; color:light-dark(#192434,#edf2f7) }
+/* widget.css */
+#repairs { padding:16px }
 header,summary { display:flex; align-items:center; gap:10px }
 header img { background:white; border-radius:50% }
-h1 { margin:0; font-size:18px; flex:1 }
+h1 { flex:1 }
 small,footer,p { color:var(--muted); font-size:13px }
-input { box-sizing:border-box; width:100%; border:1px solid var(--line); background:transparent;
-  border-radius:9px; padding:9px 12px; font:inherit; margin:12px 0 }
-main { max-height:360px; overflow:auto }
-details { border-top:1px solid var(--line); overflow-wrap:anywhere }
-summary { padding:12px 0; cursor:pointer; list-style:none }
+.search { position:relative; margin:14px 0 }
+.search:has(input[hidden]) { display:none }
+.search svg { position:absolute; left:12px; top:13px; color:var(--muted); pointer-events:none }
+input { padding-left:38px; background:light-dark(#ededf0,#36373c) }
+input::placeholder { color:var(--muted) }
+main { max-height:360px; overflow:auto; padding:0 14px }
+main:not(:has(details)) { margin-top:14px; padding:14px; color:var(--muted) }
+details { overflow-wrap:anywhere }
+details + details { border-top:1px solid var(--line) }
+summary { padding:11px 0; cursor:pointer; list-style:none }
 summary::-webkit-details-marker { display:none }
-summary::after { content:"›"; font-size:18px; color:var(--muted) }
-details[open] summary::after { transform:rotate(90deg) }
-strong { flex:1; min-width:0 }
-span { font-size:12px; font-weight:600; border-radius:10px; padding:3px 9px;
+summary::after { content:""; width:7px; height:7px; flex:none; margin-right:3px;
+  border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg) }
+details[open] summary::after { transform:rotate(45deg) }
+strong { flex:1; min-width:0; font-size:15px; font-weight:600 }
+strong small { display:block; font-weight:400; font-variant-numeric:tabular-nums }
+span { flex:none; font-size:12px; font-weight:600; border-radius:var(--capsule); padding:3px 9px;
   color:var(--accent); background:color-mix(in srgb,currentColor 10%,transparent) }
-span[data-status=closed],span[data-status=cancelled] { color:var(--muted) }
-p { margin:0 0 10px; white-space:pre-wrap }
+span[data-status=accepted] { color:light-dark(#824700,#ffc46b) }
+span[data-status=committed] { color:light-dark(#6740a0,#cfb1ff) }
+span[data-status=closed] { color:light-dark(#086554,#76dfbf) }
+span[data-status=cancelled] { color:var(--muted) }
+p { color:inherit; font-size:14px; margin:0 0 6px; white-space:pre-wrap }
 footer { padding-bottom:12px }
 </style>
+<div id="repairs">
 <header><img src="{{iconURI}}" alt="" width="32" height="32"><h1>NBTCA repairs</h1><small aria-live="polite"></small></header>
-<input type="search" placeholder="Find a repair on this page" aria-label="Find a repair on this page" hidden>
-<main>Loading…</main>
+<div class="search">
+  <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+    <circle cx="8" cy="8" r="6"/><path d="M12.5 12.5 18 18" stroke-linecap="round"/>
+  </svg>
+  <input type="search" placeholder="Search repairs" aria-label="Find a repair on this page" hidden>
+</div>
+<main class="group">Loading…</main>
+</div>
 <script>
+const widget = document.querySelector("#repairs");
 const main = document.querySelector("main");
 const search = document.querySelector("input");
 const count = document.querySelector("small");
@@ -50,9 +66,11 @@ function render() {
   for (const r of rows) {
     const card = document.createElement("details");
     const title = document.createElement("summary");
-    const status = element("span", r.status);
+    const status = element("span", r.status.charAt(0).toUpperCase() + r.status.slice(1));
     status.dataset.status = r.status;
-    title.append(element("small", "#" + r.eventId), element("strong", r.model || "Repair"), status);
+    const device = element("strong", r.model || "Repair");
+    device.append(element("small", "#" + r.eventId));
+    title.append(device, status);
     card.append(title, element("p", r.problem),
       element("footer", (r.memberId ? "Member " + r.memberId : "Unassigned") + " · Updated " + r.updated));
     main.append(card);
@@ -73,7 +91,7 @@ addEventListener("message", ({source, data}) => {
     ready = true;
     send({method:"ui/notifications/initialized", params:{}});
     new ResizeObserver(() => send({method:"ui/notifications/size-changed",
-      params:{height:document.body.offsetHeight}})).observe(document.body);
+      params:{height:widget.offsetHeight}})).observe(widget, {box:"border-box"});
   }
   if (data.method === "ui/notifications/tool-result") {
     const result = data.params;

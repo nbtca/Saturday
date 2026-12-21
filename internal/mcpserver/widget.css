@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.5 system-ui, sans-serif;
+  color: light-dark(#192434, #edf2f7);
+  --brand: #124689;
+  --accent: light-dark(var(--brand), #94c2ff);
+  --muted: light-dark(#586578, #afbdcd);
+  --line: light-dark(#dadce1, #44464c);
+  --group: light-dark(#f5f5f7, #292a2e);
+  --radius: 12px;
+  --capsule: 999px;
+}
+body { margin: 0 }
+h1, h2 { margin: 0; font-size: 20px; line-height: 1.3; letter-spacing: -0.025em }
+.group { background: var(--group); border-radius: var(--radius) }
+input, textarea, select, button {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  font: 400 14px/1.5 system-ui, sans-serif;
+  color: inherit;
+  background: transparent;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: var(--radius);
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+button {
+  padding-inline: 20px;
+  background: var(--brand);
+  color: white;
+  border: 0;
+  border-radius: var(--capsule);
+  font-weight: 600;
+  cursor: pointer;
+}
+button.secondary, button.remove {
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+button.remove { color: light-dark(#b4232d, #ff9696) }
+button:active { filter: brightness(0.9) }
+button:disabled { opacity: 0.55; cursor: default }

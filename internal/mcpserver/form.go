@@ -12,13 +12,15 @@ import (
 )
 
 //go:embed form.html
-var formHTML string
+var formTemplate string
+
+var formHTML = widgetHTML(formTemplate)
 
 const formURI = "ui://nbtca/repair-form-v1.html"
 
 func registerForm(s *mcp.Server, origin string) {
 	const mime = "text/html;profile=mcp-app"
-	meta := mcp.Meta{"ui": map[string]any{"domain": origin, "csp": map[string]any{"connectDomains": []string{}, "resourceDomains": []string{"https://sunday-res.oss-cn-hangzhou.aliyuncs.com"}}}}
+	meta := mcp.Meta{"ui": map[string]any{"domain": origin, "prefersBorder": true, "csp": map[string]any{"connectDomains": []string{}, "resourceDomains": []string{"https://sunday-res.oss-cn-hangzhou.aliyuncs.com"}}}}
 	s.AddResource(&mcp.Resource{URI: formURI, Name: "Repair contact", MIMEType: mime, Meta: meta}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: formURI, MIMEType: mime, Meta: meta, Text: formHTML}}}, nil
 	})
