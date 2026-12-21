@@ -79,6 +79,21 @@ func TestIdentityMigration(t *testing.T) {
 	check("role='member_inactive' AND logto_id='' FROM member_view WHERE member_id='1000000002'")
 	up()
 
+	require.NoError(t, migrate("000014*.up.sql"))
+	require.NoError(t, migrate("000015*.up.sql"))
+	require.NoError(t, migrate("000016*.up.sql"))
+	check("NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('member_profile','member_view') AND column_name='password')")
+	db.MustExec("UPDATE member_profile SET alias='Legacy', avatar='/old.png' WHERE student_id='1000000002'")
+	db.MustExec("UPDATE member_profile SET alias=NULL, avatar=NULL WHERE student_id='1000000001'")
+	require.NoError(t, migrate("000017*.up.sql"))
+	check("alias='' AND avatar='' FROM users WHERE logto_id='shared'")
+	check("alias='Legacy' AND avatar='/old.png' FROM users WHERE id=member_uuid('1000000002')")
+	check("NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='member_profile' AND column_name IN ('alias','avatar'))")
+	db.MustExec("UPDATE users SET alias='Updated', avatar='/new.png' WHERE id=member_uuid('1000000002')")
+	require.NoError(t, migrate("000017*.down.sql"))
+	check("alias='Updated' AND avatar='/new.png' FROM member_profile WHERE student_id='1000000002'")
+	require.NoError(t, migrate("000017*.up.sql"))
+
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}
@@ -86,27 +101,28 @@ func TestIdentityMigration(t *testing.T) {
 	require.Equal(t, client.ClientId, retry.ClientId)
 	m, err := GetMemberById("1000000002")
 	require.NoError(t, err)
+	require.Equal(t, "Updated", m.Alias)
+	require.Equal(t, "/new.png", m.Avatar)
 	m.LogtoId = client.LogtoId
 	require.NoError(t, UpdateMember(m))
-	check("closer_id=(SELECT id FROM users WHERE logto_id='bind') FROM event WHERE event_id=1")
+	check("closer_id=(SELECT id FROM users WHERE logto_id='bind') FROM event WHERE number=1")
+	check("alias='Updated' AND avatar='/new.png' FROM users WHERE logto_id='bind'")
 	memberID, clientID, err := FindAccountLinks("bind")
 	require.NoError(t, err)
 	require.Empty(t, memberID)
 	require.Equal(t, client.ClientId, clientID)
 	m.Role = "member"
+	m.Alias, m.Avatar = "Edited", "/edited.png"
 	require.NoError(t, UpdateMember(m))
 	memberID, clientID, err = FindAccountLinks("bind")
 	require.NoError(t, err)
 	require.Equal(t, m.MemberId, memberID)
 	require.Equal(t, client.ClientId, clientID)
 
-	newMember := model.Member{MemberId: "1000000003", CreatedBy: "1000000003", Role: "member", LogtoId: "new"}
+	newMember := model.Member{MemberId: "1000000003", CreatedBy: "1000000003", Role: "member", LogtoId: "new", Alias: "New", Avatar: "/created.png"}
 	require.NoError(t, CreateMember(&newMember))
+	check("alias='New' AND avatar='/created.png' FROM users WHERE logto_id='new'")
 	check("creator_id=user_id FROM member_profile WHERE student_id='1000000003'")
-	require.NoError(t, migrate("000014*.up.sql"))
-	require.NoError(t, migrate("000015*.up.sql"))
-	require.NoError(t, migrate("000016*.up.sql"))
-	check("NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('member_profile','member_view') AND column_name='password')")
 	// A legacy repair without a status row must not reappear as an open ticket.
 	check("status='' FROM event_view WHERE number=2")
 	check("status IS NULL FROM event WHERE number=2")
@@ -124,6 +140,9 @@ func TestIdentityMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, clientID, got.ClientId)
 	require.Equal(t, memberID, got.MemberId)
+	require.NotNil(t, got.Member)
+	require.Equal(t, "Edited", got.Member.Alias)
+	require.Equal(t, "/edited.png", got.Member.Avatar)
 	require.Len(t, got.Logs, 2)
 	// Legacy CHAR(10) log IDs retain their padding even for empty values.
 	require.ElementsMatch(t, []string{"          ", memberID}, []string{got.Logs[0].MemberId, got.Logs[1].MemberId})

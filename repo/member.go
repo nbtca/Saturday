@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"database/sql"
 
 	"github.com/nbtca/saturday/model"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Masterminds/squirrel"
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/jmoiron/sqlx"
 )
 
 var memberFields = []string{"member_id", "alias", "name", "section", "role", "profile",
@@ -91,14 +93,25 @@ func SearchMembers(offset, limit uint64, alias string) ([]model.Member, error) {
 	return members, nil
 }
 
+// An existing client may already have chosen display values. Only seed empty
+// fields when adding membership, in the same transaction as the profile.
+func seedUserDisplay(ctx context.Context, tx *sqlx.Tx, m model.Member) error {
+	_, err := tx.ExecContext(ctx, `UPDATE users u
+		SET alias = coalesce(nullif(u.alias,''), $2),
+		    avatar = coalesce(nullif(u.avatar,''), $3)
+		FROM member_profile p WHERE p.user_id=u.id AND p.student_id=$1`,
+		m.MemberId, m.Alias, m.Avatar)
+	return err
+}
+
 func CreateMember(member *model.Member) error {
 	member.GmtCreate = util.GetDate()
 	member.GmtModified = util.GetDate()
 	sqlMember, argsMember, _ := sq.Insert("member_profile").Columns(
-		"student_id", "user_id", "alias", "name", "section", "profile", "avatar",
+		"student_id", "user_id", "name", "section", "profile",
 		"phone", "qq", "created_by", "gmt_create", "gmt_modified").Values(
-		member.MemberId, squirrel.Expr("account_for(?)", member.LogtoId), member.Alias, member.Name, member.Section,
-		member.Profile, member.Avatar, member.Phone, member.QQ, member.CreatedBy,
+		member.MemberId, squirrel.Expr("account_for(?)", member.LogtoId), member.Name, member.Section,
+		member.Profile, member.Phone, member.QQ, member.CreatedBy,
 		member.GmtCreate, member.GmtModified).ToSql()
 	conn, err := db.Beginx()
 	if err != nil {
@@ -108,25 +121,23 @@ func CreateMember(member *model.Member) error {
 	if _, err = conn.Exec(sqlMember, argsMember...); err != nil {
 		return err
 	}
+	if err = seedUserDisplay(context.Background(), conn, *member); err != nil {
+		return err
+	}
 	if err = SetMemberRole(member.MemberId, member.Role, conn); err != nil {
 		return err
 	}
-	if err = conn.Commit(); err != nil {
-		return err
-	}
-	return nil
+	return conn.Commit()
 }
 
 func UpdateMember(member model.Member) error {
 	sql, args, _ := sq.Update("member_profile").
 		Set("github_id", member.GithubId).
-		Set("alias", member.Alias).
 		Set("name", member.Name).
 		Set("section", member.Section).
 		Set("profile", member.Profile).
 		Set("phone", member.Phone).
 		Set("qq", member.QQ).
-		Set("avatar", member.Avatar).
 		Set("gmt_modified", util.GetDate()).
 		Where(squirrel.Eq{"student_id": member.MemberId}).ToSql()
 	conn, err := db.Beginx()
@@ -135,6 +146,12 @@ func UpdateMember(member model.Member) error {
 	}
 	defer conn.Rollback()
 	if _, err = conn.Exec("SELECT bind_member($1, $2)", member.MemberId, member.LogtoId); err != nil {
+		return err
+	}
+	// Binding can move the profile onto an existing client account.
+	if _, err = conn.Exec(`UPDATE users u SET alias=$2, avatar=$3
+		FROM member_profile p WHERE p.user_id=u.id AND p.student_id=$1`,
+		member.MemberId, member.Alias, member.Avatar); err != nil {
 		return err
 	}
 	if _, err = conn.Exec(sql, args...); err != nil {
