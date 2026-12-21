@@ -109,6 +109,13 @@ func authenticateToken(authHeader string) (*AuthContext, error) {
 	if strings.Count(authHeader, ".") == 2 {
 		if token, claims, err := util.ParseToken(authHeader); err == nil && token.Valid {
 			if claims.Role == "client" {
+				if !repo.IsUserID(claims.Who) {
+					return nil, denied
+				}
+				client, err := repo.GetClientByUserID(claims.Who)
+				if err != nil || client.UserID == "" {
+					return nil, denied
+				}
 				return &AuthContext{ID: claims.Who, Role: "client", IsLegacyJWT: true}, nil
 			}
 			// Do not trust a role in a previously issued session after removal.
@@ -116,7 +123,7 @@ func authenticateToken(authHeader string) (*AuthContext, error) {
 			if err != nil || m.Role != claims.Role {
 				return nil, denied
 			}
-			return &AuthContext{ID: m.MemberId, Member: m, Role: m.Role, IsLegacyJWT: true}, nil
+			return &AuthContext{ID: m.UserID, Member: m, Role: m.Role, IsLegacyJWT: true}, nil
 		}
 	}
 	tokenStr, err := util.GetTokenString(authHeader)
@@ -139,7 +146,7 @@ func authenticateToken(authHeader string) (*AuthContext, error) {
 	if m.Role != "admin" && m.Role != "member" {
 		return auth, nil
 	}
-	auth.ID, auth.Member, auth.Role = m.MemberId, m, "member"
+	auth.ID, auth.Member, auth.Role = m.UserID, m, "member"
 	auth.User.Role = append(auth.User.Role, "member")
 	if m.Role == "admin" && slices.Contains(info.Roles, "Repair Admin") {
 		auth.Role = "admin"

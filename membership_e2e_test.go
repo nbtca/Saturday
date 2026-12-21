@@ -2,6 +2,9 @@ package main
 
 import (
 	"database/sql"
+	"github.com/spf13/viper"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -29,13 +32,25 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 	request("DELETE", "/members/"+kim, member, 401)
 	// A second member has no assignments and can be removed and restored.
 	var other string
-	require.NoError(t, db.QueryRow("INSERT INTO users(logto_id,alias) VALUES('lifecycle','PrivateAlias') RETURNING id").Scan(&other))
+	require.NoError(t, db.QueryRow("UPDATE users SET alias='PrivateAlias' WHERE logto_id='alice' RETURNING id").Scan(&other))
+	// A Logto access token can retain the provider role after local removal.
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oidc/me" || r.Header.Get("Authorization") != "Bearer dual-role" {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		io.WriteString(w, `{"sub":"alice","roles":["Repair Member"]}`)
+	}))
+	defer provider.Close()
+	previous := viper.GetString("logto.endpoint")
+	viper.Set("logto.endpoint", provider.URL)
+	defer viper.Set("logto.endpoint", previous)
 	t.Cleanup(func() {
 		_, err := db.Exec("DELETE FROM user_role WHERE user_id=$1", other)
 		require.NoError(t, err)
 		_, err = db.Exec("DELETE FROM member_profile WHERE user_id=$1", other)
 		require.NoError(t, err)
-		_, err = db.Exec("DELETE FROM users WHERE id=$1", other)
+		_, err = db.Exec("UPDATE users SET alias='' WHERE id=$1", other)
 		require.NoError(t, err)
 	})
 	_, err := db.Exec("INSERT INTO member_profile(student_id,user_id,gmt_create,gmt_modified) VALUES('1000000099',$1,now(),now())", other)
@@ -49,7 +64,16 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 	require.NotContains(t, request("GET", "/members", "", 200), "PrivateAlias")
 	require.Contains(t, request("GET", "/members", member, 200), "PrivateAlias")
+	const dual = "Bearer dual-role"
+	require.Contains(t, request("GET", "/member", dual, 200), other)
+	require.Contains(t, request("GET", "/client/events/1", dual, 200), "Laptop")
+	request("GET", "/client/events/2", dual, 401)
 	request("DELETE", "/members/"+other, admin, 204)
+	request("GET", "/member", dual, 401)
+	require.Contains(t, request("GET", "/client/events/1", dual, 200), "Laptop")
+	request("GET", "/client/events/2", dual, 401)
+	require.Contains(t, request("GET", "/client/events/1", util.GenToken("client", other), 200), "Laptop")
+	request("GET", "/client/events/1", util.GenToken("client", "1"), 401)
 	request("GET", "/member", self, 401)
 	require.NotContains(t, request("GET", "/members", member, 200), "PrivateAlias")
 	request("POST", "/members/"+other+"/restore", admin, 204)

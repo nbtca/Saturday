@@ -153,7 +153,7 @@ func (gh *GithubWebHook) handleIssueCommentPayload(comment github.IssueCommentPa
 		return fmt.Errorf("logto user role error %v", err)
 	}
 	identity := model.Identity{
-		Id:     member.MemberId,
+		Id:     member.UserID,
 		Member: member,
 		Role:   MemberServiceApp.MapLogtoUserRole(logtoUserRoleResponse),
 	}

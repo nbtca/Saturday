@@ -88,7 +88,11 @@ type detail struct {
 }
 
 func summary(e model.PublicEvent) event {
-	return event{ID: e.EventId, Model: e.Model, Problem: e.Problem, Status: e.Status, MemberID: strings.TrimSpace(e.MemberId), Updated: e.GmtModified}
+	var legacy string
+	if e.Member != nil {
+		legacy = e.Member.MemberId
+	}
+	return event{ID: e.EventId, Model: e.Model, Problem: e.Problem, Status: e.Status, MemberID: strings.TrimSpace(legacy), Updated: e.GmtModified}
 }
 
 func viewer(ctx context.Context) (model.Identity, error) {
@@ -168,8 +172,8 @@ func listMine(ctx context.Context, _ *mcp.CallToolRequest, q mineQuery) (*mcp.Ca
 	var rows []model.Event
 	if user.Id != "" && q.View != "requested" {
 		rows, err = service.EventServiceApp.GetMemberEvents(f, user.Id)
-	} else if user.ClientId > 0 && q.View != "assigned" {
-		rows, err = service.EventServiceApp.GetClientEvents(f, user.ClientId)
+	} else if user.ClientUserID != "" && q.View != "assigned" {
+		rows, err = service.EventServiceApp.GetClientEvents(f, user.ClientUserID)
 	} else {
 		return nil, events{Events: []event{}, LinkRequired: true}, nil
 	}
@@ -197,10 +201,10 @@ func getEvent(ctx context.Context, _ *mcp.CallToolRequest, q eventID) (*mcp.Call
 	out := detail{Event: summary(model.CreatePublicEvent(row)), Version: snap.Version}
 	out.AvailableActions = access.actions(row)
 	out.WatchOptions = []watch{{statusChanged, q}, {assigned, q}}
-	if access.user.ClientId > 0 && row.ClientId == access.user.ClientId {
+	if access.user.ClientUserID != "" && row.RequesterID == access.user.ClientUserID {
 		out.WatchOptions = append(out.WatchOptions, watch{requestUpdated, q})
 	}
-	if user.Id != "" && user.Id == row.MemberId {
+	if user.Id != "" && user.Id == row.AssigneeID {
 		out.WatchOptions = append(out.WatchOptions, watch{reviewed, q}, watch{assignmentChanged, q})
 	}
 	if access.Review {

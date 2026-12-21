@@ -60,12 +60,12 @@ func (er EventRouter) GetEventById(ctx context.Context, input *GetEventByIdInput
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
-	if !canViewEvent(event, auth, clientId) {
+	if !canViewEvent(event, auth, clientUserID) {
 		return nil, huma.Error401Unauthorized("not authorized")
 	}
 
@@ -361,7 +361,7 @@ func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClient
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +375,7 @@ func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClient
 		Status: status,
 		Order:  input.Order,
 	}
-	events, count, err := service.EventServiceApp.GetClientEventsWithCount(filter, clientId)
+	events, count, err := service.EventServiceApp.GetClientEventsWithCount(filter, clientUserID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -388,13 +388,13 @@ func (EventRouter) Create(ctx context.Context, input *CreateClientEventInput) (*
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
 	event := &model.Event{
-		ClientId:          clientId,
+		RequesterID:       clientUserID,
 		Model:             input.Body.Model,
 		Phone:             input.Body.Phone,
 		QQ:                input.Body.QQ,
@@ -419,13 +419,12 @@ func (er EventRouter) Update(ctx context.Context, input *UpdateClientEventInput)
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
-	identity := middleware.CreateIdentityFromAuth(auth)
-	identity.ClientId = clientId
+	identity := model.Identity{Role: "client", ClientUserID: clientUserID}
 
 	if input.Body.Phone != "" {
 		event.Phone = input.Body.Phone
@@ -462,13 +461,12 @@ func (er EventRouter) Cancel(ctx context.Context, input *CancelClientEventInput)
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
-	identity := middleware.CreateIdentityFromAuth(auth)
-	identity.ClientId = clientId
+	identity := model.Identity{Role: "client", ClientUserID: clientUserID}
 
 	if err := service.EventServiceApp.Act(&event, identity, util.Cancel); err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
@@ -478,8 +476,8 @@ func (er EventRouter) Cancel(ctx context.Context, input *CancelClientEventInput)
 
 var EventRouterApp = EventRouter{}
 
-func canViewEvent(event model.Event, auth *middleware.AuthContext, clientId int64) bool {
-	return service.CanViewEvent(event, model.Identity{Id: auth.ID, Role: auth.Role, ClientId: clientId})
+func canViewEvent(event model.Event, auth *middleware.AuthContext, clientUserID string) bool {
+	return service.CanViewEvent(event, model.Identity{Id: auth.ID, Role: auth.Role, ClientUserID: clientUserID})
 }
 
 type EventVisibilityInput struct {

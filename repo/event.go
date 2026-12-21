@@ -13,10 +13,14 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-var eventFields = []string{"id", "number", "client_id", "model", "phone", "qq", "contact_preference",
-	"problem", "member_id", "closed_by", "status", "size", "gmt_create", "gmt_modified", "github_issue_id", "github_issue_number"}
+var eventFields = []string{"id", "number", "requester_id", "model", "phone", "qq", "contact_preference",
+	"problem", "status", "size", "gmt_create", "gmt_modified", "github_issue_id", "github_issue_number"}
 
-var EventLogFields = []string{"event_log_id", "description", "gmt_create", "member_id", "COALESCE(action::text,'') AS action"}
+func repairSelect() squirrel.SelectBuilder {
+	return sq.Select(eventFields...).Columns("coalesce(assignee_id::text,'') AS assignee_id", "coalesce(closer_id::text,'') AS closer_id").From("event_view")
+}
+
+var EventLogFields = []string{"event_log_id", "description", "gmt_create", "coalesce(actor_member_id::text,actor_client_id::text,'') AS actor_id", "COALESCE(action::text,'') AS action"}
 
 func getEventStatement() squirrel.SelectBuilder {
 	prefixedMember := util.Prefixer("member", memberFields)
@@ -24,13 +28,14 @@ func getEventStatement() squirrel.SelectBuilder {
 	prefixedEvent := util.Prefixer("event", eventFields)
 	// join columns
 	fields := append(prefixedMember, append(prefixedAdmin, prefixedEvent...)...)
+	fields = append(fields, `coalesce(e.assignee_id::text,'') AS "event.assignee_id"`, `coalesce(e.closer_id::text,'') AS "event.closer_id"`)
 
 	// when column prefix is set, table must set with correspond alias(first letter of alias)
 	// for example: when column prefix is "member", the table should be aliased to "m".
 	return sq.Select(fields...).
 		From("event_view as e").
-		LeftJoin("member_view as m USING (member_id)").
-		LeftJoin("member_view as a ON (e.closed_by=a.member_id)")
+		LeftJoin("member_view as m ON e.assignee_id=m.user_id").
+		LeftJoin("member_view as a ON (e.closer_id=a.user_id)")
 }
 
 func getLogStatement() squirrel.SelectBuilder {
@@ -38,7 +43,7 @@ func getLogStatement() squirrel.SelectBuilder {
 }
 
 func getPhotoStatement() squirrel.SelectBuilder {
-	return sq.Select("p.photo_id", "e.number AS event_id", "p.object_key", "p.member_id", "p.gmt_create").From("event_photo p").Join("event_view e ON e.id=p.event_id").OrderBy("photo_id")
+	return sq.Select("p.photo_id", "e.number AS event_id", "p.object_key", "coalesce(p.uploader_id::text,'') AS uploader_id", "p.gmt_create").From("event_photo p").Join("event_view e ON e.id=p.event_id").OrderBy("photo_id")
 }
 
 type JoinEvent struct {
@@ -161,11 +166,11 @@ func GetEvents(f EventFilter) ([]model.Event, error) {
 }
 
 func GetMemberEvents(f EventFilter, memberId string) ([]model.Event, error) {
-	return getEvents(f, squirrel.Eq{"e.member_id": memberId})
+	return getEvents(f, squirrel.Eq{"e.assignee_id": memberId})
 }
 
-func GetClientEvents(f EventFilter, clientId int64) ([]model.Event, error) {
-	return getEvents(f, squirrel.Eq{"e.client_id": clientId})
+func GetClientEvents(f EventFilter, clientUserID string) ([]model.Event, error) {
+	return getEvents(f, squirrel.Eq{"e.requester_id": clientUserID})
 }
 
 func countEvents(f EventFilter, conditions ...squirrel.Eq) (int64, error) {
@@ -181,11 +186,11 @@ func CountEvents(f EventFilter) (int64, error) {
 }
 
 func CountMemberEvents(f EventFilter, memberId string) (int64, error) {
-	return countEvents(f, squirrel.Eq{"e.member_id": memberId})
+	return countEvents(f, squirrel.Eq{"e.assignee_id": memberId})
 }
 
-func CountClientEvents(f EventFilter, clientId int64) (int64, error) {
-	return countEvents(f, squirrel.Eq{"e.client_id": clientId})
+func CountClientEvents(f EventFilter, clientUserID string) (int64, error) {
+	return countEvents(f, squirrel.Eq{"e.requester_id": clientUserID})
 }
 
 func GetClosedEventsByTimeRange(f EventFilter, startTime, endTime string) ([]JoinEvent, error) {
@@ -193,7 +198,7 @@ func GetClosedEventsByTimeRange(f EventFilter, startTime, endTime string) ([]Joi
 		Where("e.gmt_create >= DATE(?)", startTime).
 		Where("e.gmt_create < DATE(?) + INTERVAL '1 day'", endTime).
 		Where("e.status = ?", util.Closed).
-		Where("e.closed_by != ''")
+		Where("e.closer_id IS NOT NULL")
 	getEventSql, getEventArgs, _ := stat.Offset(f.Offset).Limit(f.Limit).ToSql()
 	joinEvent := []JoinEvent{}
 	err := db.Select(&joinEvent, getEventSql, getEventArgs...)
@@ -231,8 +236,8 @@ func updateEventTx(tx *sqlx.Tx, event *model.Event, eventLog *model.EventLog) er
 		Set("contact_preference", event.ContactPreference).
 		Set("problem", event.Problem).
 		Set("size", event.Size).
-		Set("assignee_id", squirrel.Expr("member_uuid(?)", event.MemberId)).
-		Set("closer_id", squirrel.Expr("member_uuid(?)", event.ClosedBy))
+		Set("assignee_id", squirrel.Expr("nullif(?,'')::uuid", event.AssigneeID)).
+		Set("closer_id", squirrel.Expr("nullif(?,'')::uuid", event.CloserID))
 	if event.GithubIssueId.Valid {
 		builder = builder.Set("github_issue_id", event.GithubIssueId.Int64)
 	}
@@ -267,8 +272,8 @@ func CreateEvent(event *model.Event, log *model.EventLog) error {
 
 func createEventTx(tx *sqlx.Tx, event *model.Event, log *model.EventLog) error {
 	err := tx.QueryRow(`INSERT INTO event(requester_id,model,phone,qq,contact_preference,problem,assignee_id,closer_id,status,gmt_create,gmt_modified)
- VALUES((SELECT user_id FROM client_profile WHERE client_id=$1),$2,$3,$4,$5,$6,member_uuid($7),member_uuid($8),$9,now(),now()) RETURNING id,number,gmt_create,gmt_modified`,
-		event.ClientId, event.Model, event.Phone, event.QQ, event.ContactPreference, event.Problem, event.MemberId, event.ClosedBy, event.Status).
+ VALUES($1,$2,$3,$4,$5,$6,nullif($7,'')::uuid,nullif($8,'')::uuid,$9,now(),now()) RETURNING id,number,gmt_create,gmt_modified`,
+		event.RequesterID, event.Model, event.Phone, event.QQ, event.ContactPreference, event.Problem, event.AssigneeID, event.CloserID, event.Status).
 		Scan(&event.ID, &event.Number, &event.GmtCreate, &event.GmtModified)
 	if err != nil {
 		return err
@@ -285,14 +290,16 @@ func insertEventLog(tx *sqlx.Tx, event *model.Event, log *model.EventLog) error 
 	// Use the authenticated identity. The legacy member_id can contain either namespace.
 	var member, client any
 	if log.Actor.Role == "member" || log.Actor.Role == "admin" {
-		member = log.Actor.Id
-	} else if log.Actor.ClientId != 0 {
-		client = log.Actor.ClientId
+		if log.Actor.Id != "" {
+			member = log.Actor.Id
+		}
+	} else if log.Actor.ClientUserID != "" {
+		client = log.Actor.ClientUserID
 	}
 	return tx.QueryRow(`INSERT INTO event_log(event_id,action,description,member_id,gmt_create,from_status,to_status,actor_member_id,actor_client_id)
  VALUES($1,$2,$3,$4,now(),NULLIF($5,'')::event_status_type,NULLIF($6,'')::event_status_type,
- member_uuid($7),(SELECT user_id FROM client_profile WHERE client_id=$8)) RETURNING event_log_id,gmt_create`,
-		event.ID, log.Action, log.Description, log.MemberId, log.FromStatus, log.ToStatus, member, client).
+ $7,$8) RETURNING event_log_id,gmt_create`,
+		event.ID, log.Action, log.Description, "", log.FromStatus, log.ToStatus, member, client).
 		Scan(&log.EventLogId, &log.GmtCreate)
 }
 
@@ -333,16 +340,6 @@ func SetEventDeleted(key, adminID string, deleted bool) error {
 	return tx.Commit()
 }
 
-func GetEventClientId(eventId int64) (int64, error) {
-	var clientId int64
-	sql, args, _ := sq.Select("client_id").From("event_view").Where(squirrel.Eq{"number": eventId}).ToSql()
-	err := db.Get(&clientId, sql, args...)
-	if err != nil {
-		return 0, err
-	}
-	return clientId, nil
-}
-
 func GetEventPhotos(eventId int64) ([]model.EventPhoto, error) {
 	sql, args, _ := getPhotoStatement().Where(squirrel.Eq{"number": eventId}).ToSql()
 	photos := []model.EventPhoto{}
@@ -372,7 +369,7 @@ func CreateEventPhotos(eventId int64, photos []model.EventPhoto, check func(stat
 	}
 	insert := sq.Insert("event_photo").Columns("event_id", "object_key", "member_id", "gmt_create", "uploader_id")
 	for _, p := range photos {
-		insert = insert.Values(current.ID, p.ObjectKey, p.MemberId, p.GmtCreate, squirrel.Expr("member_uuid(?)", p.MemberId))
+		insert = insert.Values(current.ID, p.ObjectKey, "", p.GmtCreate, squirrel.Expr("nullif(?,'')::uuid", p.UploaderID))
 	}
 	sql, args, err := insert.ToSql()
 	if err != nil {

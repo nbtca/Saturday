@@ -3,7 +3,6 @@ package middleware
 import (
 	"context"
 	"slices"
-	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/nbtca/saturday/model"
@@ -51,24 +50,19 @@ func LoadEvent(eventId string) (model.Event, error) {
 	return event, nil
 }
 
-// GetClientIdFromAuth extracts client ID from authentication context
-func GetClientIdFromAuth(auth *AuthContext) (int64, error) {
+// ClientUserID resolves client participation independently of membership.
+func ClientUserID(auth *AuthContext) (string, error) {
 	if auth.IsLegacyJWT {
-		// For legacy JWT tokens, parse the ID
-		return strconv.ParseInt(auth.ID, 10, 64)
-	}
-
-	// For Logto tokens, create client by Logto ID if not exists
-	if auth.User.UserInfo.Sub != "" {
-		client, err := service.ClientServiceApp.CreateClientByLogtoIdIfNotExists(auth.User.UserInfo.Sub)
-		if err != nil {
-			return 0, err
+		if auth.Role != "client" {
+			return "", nil
 		}
-		return client.ClientId, nil
+		return auth.ID, nil
 	}
-
-	// Fallback to parsing ID
-	return strconv.ParseInt(auth.ID, 10, 64)
+	if auth.User.UserInfo.Sub == "" {
+		return "", huma.Error401Unauthorized("missing subject")
+	}
+	client, err := service.ClientServiceApp.CreateClientByLogtoIdIfNotExists(auth.User.UserInfo.Sub)
+	return client.UserID, err
 }
 
 // CreateIdentityFromAuth creates a model.Identity from AuthContext
@@ -92,15 +86,6 @@ func MustGetAuthContext(ctx context.Context) *AuthContext {
 		panic("MustGetAuthContext called but no auth context found")
 	}
 	return authCtx
-}
-
-// GetClientIdFromAuthContext extracts client ID from auth context in context
-func GetClientIdFromAuthContext(ctx context.Context) (int64, error) {
-	authCtx := GetAuthContextFromContext(ctx)
-	if authCtx == nil {
-		return 0, huma.Error401Unauthorized("no authentication context found")
-	}
-	return GetClientIdFromAuth(authCtx)
 }
 
 // MustGetEventContext placeholder - not used in new approach

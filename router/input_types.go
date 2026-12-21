@@ -17,10 +17,6 @@ type EventPathInput struct {
 	EventId string `path:"EventId" pattern:"^([0-9]+|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$" example:"123" doc:"Ticket number or event UUID"`
 }
 
-type ClientPathInput struct {
-	ClientId int64 `path:"ClientId" example:"456" doc:"Client ID"`
-}
-
 // Authentication input types
 
 type AuthenticatedInput struct {

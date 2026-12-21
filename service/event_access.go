@@ -10,8 +10,8 @@ import (
 // CanViewEvent controls access to details beyond the public event projection.
 func CanViewEvent(event model.Event, viewer model.Identity) bool {
 	return viewer.Role == "admin" ||
-		(viewer.Role == "member" && viewer.Id != "" && viewer.Id == event.MemberId) ||
-		(viewer.ClientId > 0 && viewer.ClientId == event.ClientId)
+		(viewer.Role == "member" && viewer.Id != "" && viewer.Id == event.AssigneeID) ||
+		(viewer.ClientUserID != "" && viewer.ClientUserID == event.RequesterID)
 }
 
 // LookupViewer resolves existing links only. A member can also own client requests.
@@ -21,7 +21,7 @@ func LookupViewer(subject string) (model.Identity, error) {
 		return model.Identity{}, errors.New("account links unavailable")
 	}
 	// Local membership only confers assignment access, even for admins.
-	viewer := model.Identity{Id: memberID, Role: "client", ClientId: clientID}
+	viewer := model.Identity{Id: memberID, Role: "client", ClientUserID: clientID}
 	if memberID != "" {
 		viewer.Role = "member"
 	}

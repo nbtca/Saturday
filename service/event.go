@@ -200,8 +200,8 @@ func (service EventService) GetMemberEvents(f repo.EventFilter, memberId string)
 	return repo.GetMemberEvents(f, memberId)
 }
 
-func (service EventService) GetClientEvents(f repo.EventFilter, clientId int64) ([]model.Event, error) {
-	return repo.GetClientEvents(f, clientId)
+func (service EventService) GetClientEvents(f repo.EventFilter, clientUserID string) ([]model.Event, error) {
+	return repo.GetClientEvents(f, clientUserID)
 }
 
 func (service EventService) GetPublicEventById(id string) (model.PublicEvent, error) {
@@ -248,12 +248,12 @@ func (service EventService) GetMemberEventsWithCount(f repo.EventFilter, memberI
 	return events, count, nil
 }
 
-func (service EventService) GetClientEventsWithCount(f repo.EventFilter, clientId int64) ([]model.Event, int64, error) {
-	events, err := repo.GetClientEvents(f, clientId)
+func (service EventService) GetClientEventsWithCount(f repo.EventFilter, clientUserID string) ([]model.Event, int64, error) {
+	events, err := repo.GetClientEvents(f, clientUserID)
 	if err != nil {
 		return nil, 0, err
 	}
-	count, err := repo.CountClientEvents(f, clientId)
+	count, err := repo.CountClientEvents(f, clientUserID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -262,9 +262,9 @@ func (service EventService) GetClientEventsWithCount(f repo.EventFilter, clientI
 
 func (service EventService) CreateEvent(event *model.Event) error {
 	identity := model.Identity{
-		Id:       fmt.Sprint(event.ClientId),
-		ClientId: event.ClientId,
-		Role:     "client",
+
+		ClientUserID: event.RequesterID,
+		Role:         "client",
 	}
 	// Persist the repair and its first history entry together.
 	if err := service.Act(event, identity, util.Create); err != nil {
@@ -307,7 +307,6 @@ func (service EventService) SendActionNotifyViaNSQ(event *model.Event, eventLog 
 	}
 	mapEventLog := map[string]interface{}{
 		"event_id":    eventLog.EventId,
-		"member_id":   eventLog.MemberId,
 		"action":      eventLog.Action,
 		"problem":     event.Problem,
 		"model":       event.Model,
@@ -337,8 +336,8 @@ func (service EventService) SendActionNotifyViaMail(event *model.Event, eventLog
 		recipients = optedInMembers
 
 		// Also send to the client when event is created
-		if event.ClientId != 0 {
-			client, err := ClientServiceApp.GetClientById(event.ClientId)
+		if event.RequesterID != "" {
+			client, err := ClientServiceApp.GetClientByUserID(event.RequesterID)
 			if err == nil && client.LogtoId != "" {
 				logtoUser, err := LogtoServiceApp.FetchUserById(client.LogtoId)
 				if err == nil {
@@ -371,8 +370,8 @@ func (service EventService) SendActionNotifyViaMail(event *model.Event, eventLog
 		}
 
 		// Also send to the client when event is accepted
-		if event.ClientId != 0 {
-			client, err := ClientServiceApp.GetClientById(event.ClientId)
+		if event.RequesterID != "" {
+			client, err := ClientServiceApp.GetClientByUserID(event.RequesterID)
 			if err == nil && client.LogtoId != "" {
 				logtoUser, err := LogtoServiceApp.FetchUserById(client.LogtoId)
 				if err == nil {
@@ -406,8 +405,8 @@ func (service EventService) SendActionNotifyViaMail(event *model.Event, eventLog
 
 	case string(util.Cancel), string(util.Reject):
 		// Send to the assigned member if they have event_assigned_to_me enabled
-		if event.MemberId != "" {
-			member, err := MemberServiceApp.GetMemberById(event.MemberId)
+		if event.AssigneeID != "" {
+			member, err := repo.GetActiveMemberByUserID(event.AssigneeID)
 			if err == nil {
 				prefs := member.GetNotificationPreferences()
 				if prefs.EventAssignedToMe {
@@ -418,8 +417,8 @@ func (service EventService) SendActionNotifyViaMail(event *model.Event, eventLog
 
 	case string(util.Close):
 		// Send to the assigned member if they have event_assigned_to_me enabled
-		if event.MemberId != "" {
-			member, err := MemberServiceApp.GetMemberById(event.MemberId)
+		if event.AssigneeID != "" {
+			member, err := repo.GetActiveMemberByUserID(event.AssigneeID)
 			if err == nil {
 				prefs := member.GetNotificationPreferences()
 				if prefs.EventAssignedToMe {
@@ -428,8 +427,8 @@ func (service EventService) SendActionNotifyViaMail(event *model.Event, eventLog
 			}
 		}
 		// Also send to the client when event is closed
-		if event.ClientId != 0 {
-			client, err := ClientServiceApp.GetClientById(event.ClientId)
+		if event.RequesterID != "" {
+			client, err := ClientServiceApp.GetClientByUserID(event.RequesterID)
 			if err == nil && client.LogtoId != "" {
 				logtoUser, err := LogtoServiceApp.FetchUserById(client.LogtoId)
 				if err == nil {
@@ -867,7 +866,7 @@ func isPhotoEditable(status string) bool {
 }
 
 func isPhotoOwner(event model.Event, identity model.Identity) bool {
-	return identity.Role == "admin" || (identity.Id != "" && event.MemberId == identity.Id)
+	return identity.Role == "admin" || (identity.Id != "" && event.AssigneeID == identity.Id)
 }
 
 func checkPhotoCapacity(status string, count, adding int) error {
@@ -934,7 +933,7 @@ func (service EventService) AddPhotos(event *model.Event, identity model.Identit
 			removeUploaded()
 			return fmt.Errorf("%w: %w", ErrPhotoStorage, err)
 		}
-		photos = append(photos, model.EventPhoto{EventId: event.EventId, ObjectKey: key, MemberId: identity.Id, GmtCreate: util.GetDate()})
+		photos = append(photos, model.EventPhoto{EventId: event.EventId, ObjectKey: key, UploaderID: identity.Id, GmtCreate: util.GetDate()})
 	}
 	var rejected error
 	err = repo.CreateEventPhotos(event.EventId, photos, func(status string, count int) error {
@@ -1055,7 +1054,7 @@ func (service EventService) fillMetadataSheet(
 	recordCount int,
 ) error {
 	// Query user information
-	member, err := MemberServiceApp.GetMemberById(metadata.UserId)
+	member, err := repo.GetActiveMemberByUserID(metadata.UserId)
 	memberName := "未知"
 	memberSection := ""
 	if err == nil {

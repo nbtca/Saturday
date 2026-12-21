@@ -1,9 +1,9 @@
 package util
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"fmt"
-	"math/rand"
 	"strings"
 	"time"
 
@@ -11,8 +11,12 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 )
 
-// TODO gen key
-var key = []byte(genKey())
+// Local sessions are process scoped. A restart invalidates prior tokens.
+var key = func() []byte {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return b
+}()
 
 type Payload struct {
 	Who  string
@@ -63,7 +67,7 @@ func ParseToken(token string) (*jwt.Token, *Claims, error) {
 	}
 	t, err := jwt.ParseWithClaims(tokenString, Claims, func(token *jwt.Token) (i interface{}, err error) {
 		return key, nil
-	})
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	return t, Claims, err
 }
 
@@ -97,14 +101,4 @@ func GenToken(auth string, id ...string) string {
 	}
 	token, _ := CreateToken(Payload{Who: id[0], Role: auth})
 	return token
-}
-
-func genKey() string {
-	var bytes []byte = []byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890")
-	rand.Seed(time.Now().UnixNano())
-	result := make([]byte, 24)
-	for i := 0; i < 24; i++ {
-		result[i] = bytes[rand.Int31()%62]
-	}
-	return string(result)
 }

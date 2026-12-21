@@ -26,7 +26,7 @@ func directoryViewer(ctx context.Context) model.Identity {
 }
 
 func (MemberRouter) GetPublicMemberById(ctx context.Context, input *struct {
-	MemberId string `path:"MemberId" maxLength:"10" example:"2333333333" doc:"Name to greet"`
+	MemberId string `path:"MemberId" maxLength:"36" doc:"User UUID or legacy student number"`
 }) (*util.CommonResponse[model.PublicMember], error) {
 	member, err := service.MemberServiceApp.GetPublicMemberById(input.MemberId, directoryViewer(ctx))
 	if err != nil {
@@ -62,7 +62,7 @@ func (MemberRouter) GetMemberById(ctx context.Context, input *GetMemberInput) (*
 	if err != nil {
 		return nil, err
 	}
-	member, err := service.MemberServiceApp.GetMemberById(auth.ID)
+	member, err := repo.GetActiveMemberByUserID(auth.ID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -141,7 +141,7 @@ func (MemberRouter) Create(ctx context.Context, input *CreateMemberInput) (*util
 		QQ:        input.Body.QQ,
 		Phone:     input.Body.Phone,
 		Role:      input.Body.Role,
-		CreatedBy: auth.ID,
+		CreatedBy: auth.Member.(model.Member).MemberId,
 	}
 	err = service.MemberServiceApp.CreateMember(member)
 	if err != nil {
@@ -209,7 +209,7 @@ func (MemberRouter) Activate(ctx context.Context, input *ActivateMemberInput) (*
 	if err != nil {
 		return nil, err
 	}
-	member, err := service.MemberServiceApp.GetMemberById(auth.ID)
+	member, err := repo.GetActiveMemberByUserID(auth.ID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -237,7 +237,7 @@ func (MemberRouter) Update(ctx context.Context, input *UpdateMemberInput) (*util
 	if err != nil {
 		return nil, err
 	}
-	member, err := service.MemberServiceApp.GetMemberById(auth.ID)
+	member, err := repo.GetActiveMemberByUserID(auth.ID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -296,7 +296,7 @@ func (MemberRouter) UpdateAvatar(ctx context.Context, input *UpdateMemberAvatarI
 	if err != nil {
 		return nil, err
 	}
-	member, err := service.MemberServiceApp.GetMemberById(auth.ID)
+	member, err := repo.GetActiveMemberByUserID(auth.ID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -313,7 +313,7 @@ func (MemberRouter) GetNotificationPreferences(ctx context.Context, input *GetMe
 	if err != nil {
 		return nil, err
 	}
-	preferences, err := service.MemberServiceApp.GetNotificationPreferences(auth.ID)
+	preferences, err := service.MemberServiceApp.GetNotificationPreferences(auth.Member.(model.Member).MemberId)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -339,7 +339,7 @@ func (MemberRouter) UpdateNotificationPreferences(ctx context.Context, input *Up
 		}
 	}
 
-	err = service.MemberServiceApp.UpdateNotificationPreferences(auth.ID, prefs)
+	err = service.MemberServiceApp.UpdateNotificationPreferences(auth.Member.(model.Member).MemberId, prefs)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}

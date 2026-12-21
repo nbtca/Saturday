@@ -82,22 +82,22 @@ func TestEventAction(t *testing.T) {
 				if logMemberId == "actor.id" {
 					logMemberId = actor.Id
 				}
-				if logMemberId != "" && log.MemberId != logMemberId {
-					t.Errorf("invalid event.memberId: expected:%v, got:%v", logMemberId, log.MemberId)
+				if logMemberId != "" && log.ActorID != logMemberId {
+					t.Errorf("invalid event.memberId: expected:%v, got:%v", logMemberId, log.ActorID)
 				}
 				memberId := v["out_event.memberId"]
 				if memberId == "actor.id" {
 					memberId = actor.Id
 				}
-				if memberId != "" && event.MemberId != memberId {
-					t.Errorf("invalid event.memberId: expected:%v, got:%v", memberId, event.MemberId)
+				if memberId != "" && event.AssigneeID != memberId {
+					t.Errorf("invalid event.memberId: expected:%v, got:%v", memberId, event.AssigneeID)
 				}
 				closedBy := v["out_event.closedBy"]
 				if closedBy == "actor.id" {
 					closedBy = actor.Id
 				}
-				if closedBy != "" && event.ClosedBy != closedBy {
-					t.Errorf("invalid event.closedBy: expected:%v, got:%v", closedBy, event.ClosedBy)
+				if closedBy != "" && event.CloserID != closedBy {
+					t.Errorf("invalid event.closedBy: expected:%v, got:%v", closedBy, event.CloserID)
 				}
 			}
 		})

@@ -32,6 +32,8 @@ func ExistMember(id string) (bool, error) {
 	return true, nil
 }
 
+func IsUserID(id string) bool { return uuidPattern.MatchString(id) }
+
 func GetActiveMemberByUserID(id string) (model.Member, error) {
 	if !uuidPattern.MatchString(id) {
 		return model.Member{}, sql.ErrNoRows
@@ -100,12 +102,16 @@ func SearchMembers(offset, limit uint64, alias, id string, viewer model.Identity
 	switch viewer.Role {
 	case "admin":
 	case "member":
-		stat = stat.Where("(visibility IN ('public','members') OR member_id=?)", viewer.Id)
+		stat = stat.Where("(visibility IN ('public','members') OR user_id=?)", viewer.Id)
 	default:
 		stat = stat.Where("visibility='public'")
 	}
 	if id != "" {
-		stat = stat.Where("member_id=?", id)
+		if IsUserID(id) {
+			stat = stat.Where("user_id=?", id)
+		} else {
+			stat = stat.Where("member_id=?", id)
+		}
 	}
 	return readMembers(stat, offset, limit, alias)
 }

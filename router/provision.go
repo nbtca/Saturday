@@ -55,7 +55,7 @@ func (MemberRouter) Invite(ctx context.Context, in *InviteMemberInput) (*util.Co
 	message.SetHeader("To", email)
 	message.SetHeader("Subject", "NBTCA 维修队邀请")
 	message.SetBody("text/plain", "你已受邀加入 NBTCA 维修队。请在 72 小时内打开以下链接，使用收件邮箱登录，填写学号、姓名和专业班级后即可开通。\n\n"+page.String())
-	err = repo.SendInvitation(ctx, email, token, auth.ID, func() error { return util.SendMail(message) })
+	err = repo.SendInvitation(ctx, email, token, auth.Member.(model.Member).MemberId, func() error { return util.SendMail(message) })
 	if err != nil {
 		return nil, huma.Error502BadGateway("邀请发送失败，请稍后重试。")
 	}

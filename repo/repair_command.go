@@ -27,11 +27,12 @@ func ReadRepair(ctx context.Context, number int64, work bool) (RepairSnapshot, e
 	if err = tx.Get(&r.Version, "SELECT revision FROM event WHERE number=$1 AND deleted_at IS NULL", number); err != nil {
 		return r, err
 	}
-	query, args, _ := sq.Select(eventFields...).From("event_view").Where("number=?", number).ToSql()
-	if err = tx.Get(&r.Event, query, args...); err != nil {
+	query, args, _ := getEventStatement().Where("e.number=?", number).ToSql()
+	var joined JoinEvent
+	if err = tx.Get(&joined, query, args...); err != nil {
 		return r, err
 	}
-	r.Event.EventId = number
+	r.Event = joined.ToEvent()
 	query, args, _ = getLogStatement().Where("event_id=?", r.Event.ID).ToSql()
 	if err = tx.Select(&r.Event.Logs, query, args...); err != nil {
 		return r, err
@@ -107,12 +108,12 @@ func ApplyRepair(ctx context.Context, c RepairCommand, prepare func(*model.Event
 	switch c.Action {
 	case util.Create:
 		err = tx.QueryRow(`INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES(account_for($1),now(),now())
- ON CONFLICT(user_id) DO UPDATE SET user_id=excluded.user_id RETURNING client_id`, c.Subject).Scan(&actor.ClientId)
-		result.Event.ClientId = actor.ClientId
+ ON CONFLICT(user_id) DO UPDATE SET user_id=excluded.user_id RETURNING user_id`, c.Subject).Scan(&actor.ClientUserID)
+		result.Event.RequesterID = actor.ClientUserID
 	case util.Cancel, util.Update:
-		err = tx.QueryRow("SELECT client_id FROM client_profile c JOIN users u ON u.id=c.user_id WHERE u.logto_id=$1 FOR SHARE", c.Subject).Scan(&actor.ClientId)
+		err = tx.QueryRow("SELECT c.user_id FROM client_profile c JOIN users u ON u.id=c.user_id WHERE u.logto_id=$1 FOR SHARE", c.Subject).Scan(&actor.ClientUserID)
 	default:
-		err = tx.QueryRow(`SELECT p.student_id,u.alias,r.role FROM users u JOIN member_profile p ON u.id=p.user_id JOIN user_role ur USING(user_id) JOIN role r USING(role_id)
+		err = tx.QueryRow(`SELECT u.id,u.alias,r.role FROM users u JOIN member_profile p ON u.id=p.user_id JOIN user_role ur USING(user_id) JOIN role r USING(role_id)
  WHERE u.logto_id=$1 AND p.deleted_at IS NULL AND r.role IN ('admin','member') FOR SHARE`, c.Subject).Scan(&actor.Id, &actor.Member.Alias, &actor.Role)
 	}
 	if err != nil {
@@ -129,7 +130,7 @@ func ApplyRepair(ctx context.Context, c RepairCommand, prepare func(*model.Event
 		if version != c.Version {
 			return result, ErrConflict
 		}
-		query, args, _ := sq.Select(eventFields...).From("event_view").Where("number=?", c.Number).ToSql()
+		query, args, _ := repairSelect().Where("number=?", c.Number).ToSql()
 		if err = tx.Get(&result.Event, query, args...); err != nil {
 			return result, err
 		}
@@ -137,7 +138,7 @@ func ApplyRepair(ctx context.Context, c RepairCommand, prepare func(*model.Event
 	}
 	if c.PhotoKey != "" || c.PhotoID > 0 {
 		e := result.Event
-		if !(c.AllowAdmin && actor.Role == "admin" || c.AllowAssignee && actor.Id != "" && e.MemberId == actor.Id) || e.Status != util.Accepted && e.Status != util.Committed {
+		if !(c.AllowAdmin && actor.Role == "admin" || c.AllowAssignee && actor.Id != "" && e.AssigneeID == actor.Id) || e.Status != util.Accepted && e.Status != util.Committed {
 			return result, ErrRepairAccess
 		}
 		if c.PhotoKey != "" {
@@ -148,7 +149,7 @@ func ApplyRepair(ctx context.Context, c RepairCommand, prepare func(*model.Event
 			if count >= 20 {
 				return result, ErrPhotoCapacity
 			}
-			_, err = tx.Exec("INSERT INTO event_photo(event_id,object_key,member_id,gmt_create,uploader_id) VALUES($1,$2,$3,now(),member_uuid($3))", e.ID, c.PhotoKey, actor.Id)
+			_, err = tx.Exec("INSERT INTO event_photo(event_id,object_key,member_id,gmt_create,uploader_id) VALUES($1,$2,'',now(),$3)", e.ID, c.PhotoKey, actor.Id)
 		} else {
 			err = tx.Get(&result.RemovedKey, "DELETE FROM event_photo WHERE photo_id=$1 AND event_id=$2 RETURNING object_key", c.PhotoID, e.ID)
 			if errors.Is(err, sql.ErrNoRows) {

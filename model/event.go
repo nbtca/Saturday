@@ -9,10 +9,10 @@ import (
 )
 
 type Event struct {
+	RequesterID       string        `json:"-" db:"requester_id"`
 	ID                string        `json:"id" db:"id" format:"uuid"`
 	Number            int64         `json:"number" db:"number"`
 	EventId           int64         `json:"eventId" db:"-"` // Legacy alias of Number.
-	ClientId          int64         `json:"clientId" db:"client_id"`
 	GithubIssueId     sql.NullInt64 `json:"githubIssueId" db:"github_issue_id"`
 	GithubIssueNumber sql.NullInt64 `json:"githubIssueNumber" db:"github_issue_number"`
 	Model             string        `json:"model"`
@@ -20,9 +20,9 @@ type Event struct {
 	QQ                string        `json:"qq"`
 	ContactPreference string        `json:"contactPreference" db:"contact_preference" `
 	Problem           string        `json:"problem" db:"problem"`
-	MemberId          string        `json:"memberId" db:"member_id"`
+	AssigneeID        string        `json:"-" db:"assignee_id"`
 	Member            *PublicMember `json:"member" db:"-"`
-	ClosedBy          string        `json:"closedById" db:"closed_by"`
+	CloserID          string        `json:"-" db:"closer_id"`
 	ClosedByMember    *PublicMember `json:"closedBy" db:"-"`
 	Status            string        `json:"status"`
 	Size              string        `json:"size"`
@@ -49,30 +49,27 @@ type EventLog struct {
 	EventLogId  int64    `json:"logId" db:"event_log_id"`
 	EventId     int64    `json:"-" db:"-"`
 	Description string   `json:"description"`
-	MemberId    string   `json:"memberId" db:"member_id"`
+	ActorID     string   `json:"-" db:"actor_id"`
 	Action      string   `json:"action"`
 	GmtCreate   string   `json:"gmtCreate" db:"gmt_create"`
 }
 
 type EventPhoto struct {
-	PhotoId   int64  `json:"photoId" db:"photo_id"`
-	EventId   int64  `json:"-" db:"event_id"`
-	ObjectKey string `json:"-" db:"object_key"`
-	Url       string `json:"url" db:"-"`
-	MemberId  string `json:"memberId" db:"member_id"`
-	GmtCreate string `json:"gmtCreate" db:"gmt_create"`
+	PhotoId    int64  `json:"photoId" db:"photo_id"`
+	EventId    int64  `json:"-" db:"event_id"`
+	ObjectKey  string `json:"-" db:"object_key"`
+	Url        string `json:"url" db:"-"`
+	UploaderID string `json:"-" db:"uploader_id"`
+	GmtCreate  string `json:"gmtCreate" db:"gmt_create"`
 }
 
 type PublicEvent struct {
 	ID                string        `json:"id" db:"id" format:"uuid"`
 	Number            int64         `json:"number" db:"number"`
 	EventId           int64         `json:"eventId" db:"-"` // Legacy alias of Number.
-	ClientId          int64         `json:"clientId" db:"client_id"`
 	Model             string        `json:"model"`
 	Problem           string        `json:"problem" db:"event_description"`
-	MemberId          string        `json:"-" db:"member_id"`
 	Member            *PublicMember `json:"member"`
-	ClosedBy          string        `json:"-" db:"closed_by"`
 	ClosedByMember    *PublicMember `json:"closedBy"`
 	Status            string        `json:"status"`
 	Logs              []EventLog    `json:"logs"`
@@ -88,12 +85,9 @@ func CreatePublicEvent(e Event) PublicEvent {
 		ID:                e.ID,
 		Number:            e.Number,
 		EventId:           e.EventId,
-		ClientId:          e.ClientId,
 		Model:             e.Model,
 		Problem:           e.Problem,
-		MemberId:          e.MemberId,
 		Member:            e.Member,
-		ClosedBy:          e.ClosedBy,
 		ClosedByMember:    e.ClosedByMember,
 		Status:            e.Status,
 		Logs:              e.Logs,

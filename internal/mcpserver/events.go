@@ -229,7 +229,7 @@ func privateFeed(name string) bool {
 func (a access) canWatch(name string) bool {
 	switch name {
 	case requestUpdated:
-		return a.user.ClientId > 0
+		return a.user.ClientUserID != ""
 	case assignmentChanged, reviewed:
 		return a.user.Id != ""
 	case reviewReady:

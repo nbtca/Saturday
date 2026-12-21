@@ -115,11 +115,15 @@ func TestIdentityMigration(t *testing.T) {
 	check("visibility='private' FROM member_view WHERE member_id='1000000002'")
 	require.NoError(t, migrate("000020*.down.sql"))
 	require.NoError(t, migrate("000020*.up.sql"))
+	require.NoError(t, migrate("000021*.up.sql"))
+	check("requester_id=assignee_id FROM event_view WHERE number=1")
+	require.NoError(t, migrate("000021*.down.sql"))
+	require.NoError(t, migrate("000021*.up.sql"))
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}
 	require.NoError(t, CreateClient(&retry))
-	require.Equal(t, client.ClientId, retry.ClientId)
+	require.Equal(t, client.UserID, retry.UserID)
 	m, err := GetMemberById("1000000002")
 	require.NoError(t, err)
 	require.Equal(t, "Updated", m.Alias)
@@ -132,7 +136,7 @@ func TestIdentityMigration(t *testing.T) {
 	memberID, clientID, err := FindAccountLinks("bind")
 	require.NoError(t, err)
 	require.Empty(t, memberID)
-	require.Equal(t, client.ClientId, clientID)
+	require.Equal(t, client.UserID, clientID)
 	m.Profile = "New biography"
 	m.Visibility = "public"
 	m.Role = "member"
@@ -140,36 +144,39 @@ func TestIdentityMigration(t *testing.T) {
 	require.NoError(t, UpdateMember(m))
 	memberID, clientID, err = FindAccountLinks("bind")
 	require.NoError(t, err)
-	require.Equal(t, m.MemberId, memberID)
-	require.Equal(t, client.ClientId, clientID)
+	require.Equal(t, client.UserID, memberID)
+	require.Equal(t, client.UserID, clientID)
 
 	newMember := model.Member{MemberId: "1000000003", CreatedBy: "1000000003", Role: "member", LogtoId: "new", Alias: "New", Avatar: "/created.png"}
 	require.NoError(t, CreateMember(&newMember))
 	check("alias='New' AND avatar='/created.png' FROM users WHERE logto_id='new'")
 	check("creator_id=user_id FROM member_profile WHERE student_id='1000000003'")
+	_, err = db.Exec("UPDATE member_profile SET user_id=account_for('replacement') WHERE student_id='1000000003'")
+	require.Error(t, err)
+	check("user_id=(SELECT id FROM users WHERE logto_id='new') FROM member_profile WHERE student_id='1000000003'")
 	// A legacy repair without a status row must not reappear as an open ticket.
 	check("status='' FROM event_view WHERE number=2")
 	check("status IS NULL FROM event WHERE number=2")
 	check("count(*)=0 FROM repair_journal WHERE name='repair.status_changed'")
-	event := model.Event{ClientId: clientID, Model: "Laptop"}
+	event := model.Event{RequesterID: clientID, Model: "Laptop"}
 	event.Status = "open"
-	created := model.EventLog{Action: "create", ToStatus: "open", Actor: model.Identity{Role: "client", ClientId: clientID}}
+	created := model.EventLog{Action: "create", ToStatus: "open", Actor: model.Identity{Role: "client", ClientUserID: clientID}}
 	require.NoError(t, CreateEvent(&event, &created))
 	check("actor_client_id=(SELECT id FROM users WHERE logto_id='bind') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
 	event.Status = "accepted"
-	event.MemberId = memberID
-	log := model.EventLog{EventId: event.EventId, Action: "accept", MemberId: memberID, FromStatus: "open", ToStatus: "accepted", Actor: model.Identity{Role: "member", Id: memberID}}
+	event.AssigneeID = memberID
+	log := model.EventLog{EventId: event.EventId, Action: "accept", ActorID: memberID, FromStatus: "open", ToStatus: "accepted", Actor: model.Identity{Role: "member", Id: memberID}}
 	require.NoError(t, UpdateEvent(&event, &log))
 	got, err := GetEventById(event.EventId)
 	require.NoError(t, err)
-	require.Equal(t, clientID, got.ClientId)
-	require.Equal(t, memberID, got.MemberId)
+	require.Equal(t, clientID, got.RequesterID)
+	require.Equal(t, memberID, got.AssigneeID)
 	require.NotNil(t, got.Member)
 	require.Equal(t, "Edited", got.Member.Alias)
 	require.Equal(t, "New biography", got.Member.Profile)
 	require.Equal(t, "/edited.png", got.Member.Avatar)
 	require.Len(t, got.Logs, 2)
-	// Legacy CHAR(10) log IDs retain their padding even for empty values.
-	require.ElementsMatch(t, []string{"          ", memberID}, []string{got.Logs[0].MemberId, got.Logs[1].MemberId})
+	require.Equal(t, clientID, got.Logs[0].ActorID)
+	require.Equal(t, memberID, got.Logs[1].ActorID)
 	check("actor_member_id=member_uuid('1000000002') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
 }
