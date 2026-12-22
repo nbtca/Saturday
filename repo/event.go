@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/nbtca/saturday/model"
 	"github.com/nbtca/saturday/util"
@@ -139,8 +140,6 @@ func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squi
 		visible := directoryStatement(squirrel.Select("user_id").From("member_view"), f.Viewer)
 		keys, params, _ := visible.ToSql()
 		stat = stat.Where("e.assignee_id IN ("+keys+")", params...)
-	}
-	if f.AssigneeID != "" {
 		stat = stat.Where(squirrel.Eq{"e.assignee_id": f.AssigneeID})
 	}
 	for _, condition := range conditions {
@@ -151,7 +150,13 @@ func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squi
 
 func getJoinEvents(f EventFilter, conditions ...squirrel.Eq) ([]JoinEvent, error) {
 	stat := filterEvents(getEventStatement(), f, conditions...)
-	getEventSql, getEventArgs, _ := stat.OrderBy("e.number " + f.Order).Offset(f.Offset).Limit(f.Limit).ToSql()
+	order := "ASC"
+	if strings.EqualFold(f.Order, "desc") {
+		order = "DESC"
+	} else if f.Order != "" && !strings.EqualFold(f.Order, "asc") {
+		return nil, errors.New("invalid repair order")
+	}
+	getEventSql, getEventArgs, _ := stat.OrderBy("e.number " + order).Offset(f.Offset).Limit(f.Limit).ToSql()
 	joinEvent := []JoinEvent{}
 	err := db.Select(&joinEvent, getEventSql, getEventArgs...)
 	return joinEvent, err

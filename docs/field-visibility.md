@@ -13,7 +13,7 @@ A UUID identifies a user. It grants no permissions. A requester can also volunte
 | MCP | Member tools require members:read. Repair summaries and public assignment subscriptions omit private identities. Private delivery checks the recipient's account link and current access. The contact tool requires events:contact and current assignment. Only widget metadata carries the preferred value, which the host can still read. |
 | Outbound | Email links to Home. NSQ receives the ticket number, action and timestamp. Automated GitHub content excludes user input and identity. Admin workbooks use UUIDs, ticket activity and hours without contact fields, class or free text. |
 
-A public assignment occurrence is suppressed entirely if the assignee is no longer public at read time. This prevents a filter from revealing a hidden assignment. Personal feeds remain independent. Changing visibility cannot retract prior delivery, manually written GitHub comments or copies of exports.
+A public assignment occurrence is suppressed entirely if the assignee is no longer public at read time. This prevents a filter from revealing a hidden assignment. Personal feeds remain independent. Remove any embedded student number from legacy alias, avatar or bio via PATCH /me before publishing a private profile. Changing visibility cannot retract prior delivery, manually written GitHub comments or copies of exports.
 
 Soft deletion retains roles and preferences for restoration. It hides the membership, denies technician access and leaves requester history intact. An admin must release or complete active work before removal and cannot remove themselves. Restoring the membership restores the saved visibility. Deleted membership is distinct from deleting a repair.
 

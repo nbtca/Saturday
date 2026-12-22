@@ -225,7 +225,11 @@ func UpdateGithubIdentity(userID, githubID string) error {
 func UpdateOwnMembership(ctx context.Context, userID, visibility string, phone, qq *string) (model.Member, error) {
 	err := db.QueryRowContext(ctx, `UPDATE member_profile SET visibility=coalesce(nullif($2,'')::member_visibility,visibility),
  phone=coalesce($3,phone),qq=coalesce($4,qq),gmt_modified=now()
- WHERE user_id=$1 AND deleted_at IS NULL RETURNING user_id`, userID, visibility, phone, qq).Scan(&userID)
+ WHERE user_id=$1 AND deleted_at IS NULL
+ AND ($2 NOT IN ('members','public') OR EXISTS (
+   SELECT FROM users u WHERE u.id=$1
+   AND strpos(u.alias,trim(student_id))=0 AND strpos(u.avatar,trim(student_id))=0 AND strpos(u.bio,trim(student_id))=0
+ )) RETURNING user_id`, userID, visibility, phone, qq).Scan(&userID)
 	if err != nil {
 		return model.Member{}, err
 	}
