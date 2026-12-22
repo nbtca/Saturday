@@ -136,7 +136,7 @@ func TestWebhookLifecycle(t *testing.T) {
 			return message{}
 		}
 	}
-	p := &subscriptionParams{eventParams: eventParams{Name: assigned, Arguments: map[string]json.RawMessage{"memberId": json.RawMessage(`"1000000001"`)}},
+	p := &subscriptionParams{eventParams: eventParams{Name: assigned, Arguments: map[string]json.RawMessage{"assigneeId": json.RawMessage(`"10000000-0000-4000-8000-000000000001"`)}},
 		Delivery: delivery{Mode: "webhook", URL: "https://example.com/repairs", Secret: "whsec_" + base64.StdEncoding.EncodeToString(key)}}
 	var diagnostics bytes.Buffer
 	original := log.Writer()
@@ -180,6 +180,7 @@ func TestWebhookLifecycle(t *testing.T) {
 		_, err := db.Exec(query)
 		require.NoError(t, err)
 	}
+	exec("UPDATE user_role SET role_id=2 WHERE user_id=account_for('alex'); UPDATE member_profile SET deleted_at=NULL,deleted_by=NULL,visibility='public' WHERE user_id=account_for('alex')")
 	exec(`INSERT INTO event(number,requester_id,model,assignee_id,problem,phone,gmt_create,gmt_modified)
  VALUES (100,(SELECT user_id FROM client_profile WHERE client_id=1),'Laptop',member_uuid('1000000002'),'untrusted','5551234',now(),now());
  UPDATE event SET assignee_id=member_uuid('1000000001') WHERE number=100`)
@@ -217,7 +218,7 @@ func TestWebhookLifecycle(t *testing.T) {
 	require.Equal(t, assigned, payload.Name)
 	require.Equal(t, first.Cursor, payload.Cursor)
 	require.Equal(t, event.header.Get("webhook-id"), payload.ID)
-	require.Equal(t, map[string]any{"eventId": float64(100), "memberId": "1000000001"}, payload.Data)
+	require.Equal(t, map[string]any{"eventId": float64(100), "assigneeId": "10000000-0000-4000-8000-000000000001"}, payload.Data)
 	dispatch(false)
 	h = makeHooks() // Simulate restart during retry.
 	response.Store(200)

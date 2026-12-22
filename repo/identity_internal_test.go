@@ -119,6 +119,30 @@ func TestIdentityMigration(t *testing.T) {
 	check("requester_id=assignee_id FROM event_view WHERE number=1")
 	require.NoError(t, migrate("000021*.down.sql"))
 	require.NoError(t, migrate("000021*.up.sql"))
+	_, err = db.Exec(`INSERT INTO repair_subscription
+ (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,member_id,status,position,expires_at,lease,attempts)
+ VALUES ('old','owner','endpoint',now(),'secret','repair.assigned',0,'missing','',27,now()+interval '1 day','lease',2)`)
+	require.NoError(t, err)
+	require.Error(t, migrate("000022*.up.sql"))
+	_, err = db.Exec("UPDATE repair_subscription SET member_id='1000000001' WHERE id='old'")
+	require.NoError(t, err)
+	require.NoError(t, migrate("000022*.up.sql"))
+	check("assignee_id=member_uuid('1000000001') AND position=27 AND credentials='secret' AND lease='lease' AND attempts=2 FROM repair_subscription WHERE id='old'")
+	require.NoError(t, migrate("000022*.down.sql"))
+	check("member_id='1000000001' AND position=27 FROM repair_subscription WHERE id='old'")
+	require.NoError(t, migrate("000022*.up.sql"))
+	var assignee string
+	require.NoError(t, db.Get(&assignee, "SELECT assignee_id FROM repair_subscription WHERE id='old'"))
+	renewal := Subscription{ID: "new", OwnerID: "owner", EndpointHash: "endpoint", RepairFilter: RepairFilter{Name: "repair.assigned", AssigneeID: assignee}, Position: 90}
+	require.NoError(t, SaveSubscription(t.Context(), &renewal, func(old []byte) ([]byte, error) {
+		require.Equal(t, "old", renewal.ID)
+		require.Equal(t, "secret", string(old))
+		return old, nil
+	}))
+	check("count(*)=1 FROM repair_subscription")
+	check("position=27 AND lease='lease' AND attempts=2 FROM repair_subscription WHERE id='old'")
+	require.NoError(t, RemoveSubscription(t.Context(), &renewal))
+	check("count(*)=0 FROM repair_subscription")
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}

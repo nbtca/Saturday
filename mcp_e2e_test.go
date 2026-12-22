@@ -34,7 +34,7 @@ func TestMCPPostgres(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	_, err = db.Exec(`
- INSERT INTO users(logto_id,alias,avatar) VALUES ('alex','Alex','/alex.png'),('kim','Kim','');
+ INSERT INTO users(id,logto_id,alias,avatar) VALUES ('10000000-0000-4000-8000-000000000001','alex','Alex','/alex.png'),('10000000-0000-4000-8000-000000000002','kim','Kim','');
  INSERT INTO member_profile(student_id,user_id,phone,gmt_create,gmt_modified) VALUES
  ('1000000001',account_for('alex'),'5551234',now(),now()),('1000000002',account_for('kim'),'',now(),now());
  UPDATE member_profile SET visibility='public' WHERE student_id IN ('1000000001','1000000002');
@@ -111,10 +111,10 @@ func TestMCPPostgres(t *testing.T) {
 	for _, session := range []*mcp.ClientSession{connect("kim"), legacy, unlinked} {
 		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
 	}
-	filtered := call(alex, "list_events", args{"status": "accepted", "memberId": "1000000001"})
+	filtered := call(alex, "list_events", args{"status": "accepted", "assigneeId": "10000000-0000-4000-8000-000000000001"})
 	require.Contains(t, filtered, "Laptop")
-	require.Contains(t, filtered, `"memberId":"1000000001"`)
-	require.Contains(t, call(alice, "get_member", args{"memberId": "1000000001"}), `"memberId":"1000000001"`)
+	require.Contains(t, filtered, `"assigneeId":"10000000-0000-4000-8000-000000000001"`)
+	require.Contains(t, call(alice, "get_member", args{"userId": "10000000-0000-4000-8000-000000000001"}), `"userId":"10000000-0000-4000-8000-000000000001"`)
 	for _, name := range []string{"get_profile", "get_my_access"} {
 		require.NotContains(t, call(alex, name, args{}), `"memberId"`)
 	}
@@ -123,7 +123,7 @@ func TestMCPPostgres(t *testing.T) {
 	require.Contains(t, page, "Laptop")
 	require.NotContains(t, page, "Tablet")
 	require.Contains(t, call(alice, "list_members", args{"limit": 1, "offset": 1}), "Kim")
-	require.Contains(t, call(alice, "get_member", args{"memberId": "1000000001"}), "Alex")
+	require.Contains(t, call(alice, "get_member", args{"userId": "10000000-0000-4000-8000-000000000001"}), "Alex")
 	for _, tc := range []struct {
 		s     *mcp.ClientSession
 		name  string

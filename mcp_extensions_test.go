@@ -188,12 +188,16 @@ func testRepairTransitions(t *testing.T, f *fixture, db *sql.DB) {
  UPDATE event SET status='accepted' WHERE number=8;
  UPDATE event SET status='accepted' WHERE number=8;`)
 	require.NoError(t, err)
+	// Suppress assignments to deactivated users even on replay.
+	require.Empty(t, poll(assigned, start, object{})["events"])
+	_, err = db.Exec("UPDATE user_role SET role_id=CASE WHEN user_id=account_for('alex') THEN 2 ELSE 4 END WHERE user_id IN (account_for('alex'),account_for('kim'))")
+	require.NoError(t, err)
 	all := poll(assigned, start, object{})["events"].([]any)
 	require.Len(t, all, 2)
 	require.NotEqual(t, all[0].(object)["eventId"], all[1].(object)["eventId"])
-	filtered := poll(assigned, start, object{"memberId": "1000000002"})["events"].([]any)
+	filtered := poll(assigned, start, object{"assigneeId": "10000000-0000-4000-8000-000000000002"})["events"].([]any)
 	require.Len(t, filtered, 1)
-	require.Equal(t, object{"eventId": float64(8), "memberId": "1000000002"}, filtered[0].(object)["data"])
+	require.Equal(t, object{"eventId": float64(8), "assigneeId": "10000000-0000-4000-8000-000000000002"}, filtered[0].(object)["data"])
 	changes := poll(status, start, object{})["events"].([]any)
 	require.Len(t, changes, 1)
 	require.Equal(t, object{"eventId": float64(8), "status": "accepted"}, changes[0].(object)["data"])
@@ -225,8 +229,8 @@ func testWebhookRequests(t *testing.T, db *sql.DB) {
 	const endpoint = "https://receiver.invalid/callback"
 	sum := sha256.Sum256([]byte(endpoint))
 	_, err = db.Exec(`INSERT INTO repair_subscription
- (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,member_id,status,position,expires_at)
- VALUES ('fixture',$1,$2,now(),'','repair.created',0,'','',0,now()+interval '1 minute')`, owner, base64.RawURLEncoding.EncodeToString(sum[:]))
+ (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,assignee_id,status,position,expires_at)
+ VALUES ('fixture',$1,$2,now(),'','repair.assigned',0,NULL,'',0,now()+interval '1 minute')`, owner, base64.RawURLEncoding.EncodeToString(sum[:]))
 	require.NoError(t, err)
 	const name = "repair.status_changed"
 	destination := object{"mode": "webhook", "url": endpoint, "secret": "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))}
