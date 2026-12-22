@@ -3,6 +3,7 @@ package repo
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 
@@ -20,7 +21,7 @@ func repairSelect() squirrel.SelectBuilder {
 	return sq.Select(eventFields...).Columns("coalesce(assignee_id::text,'') AS assignee_id", "coalesce(closer_id::text,'') AS closer_id").From("event_view")
 }
 
-var EventLogFields = []string{"event_log_id", "description", "gmt_create", "coalesce(actor_member_id::text,actor_client_id::text,'') AS actor_id", "COALESCE(action::text,'') AS action"}
+var EventLogFields = []string{"event_log_id", "description", "gmt_create", "coalesce(actor_id::text,'') AS actor_id", "actor_role", "COALESCE(action::text,'') AS action"}
 
 func getEventStatement() squirrel.SelectBuilder {
 	prefixedMember := util.Prefixer("member", memberFields)
@@ -298,19 +299,22 @@ func createEventTx(tx *sqlx.Tx, event *model.Event, log *model.EventLog) error {
 
 func insertEventLog(tx *sqlx.Tx, event *model.Event, log *model.EventLog) error {
 	log.EventId = event.Number
-	// Use the authenticated identity. The legacy member_id can contain either namespace.
-	var member, client any
-	if log.Actor.Role == "member" || log.Actor.Role == "admin" {
-		if log.Actor.Id != "" {
-			member = log.Actor.Id
-		}
-	} else if log.Actor.ClientUserID != "" {
-		client = log.Actor.ClientUserID
+	// Record the capacity used for this action even for dual-role accounts.
+	actor := log.Actor
+	switch {
+	case (log.Action == "create" || log.Action == "cancel" || log.Action == "update") && actor.ClientUserID != "" && actor.ClientUserID == event.RequesterID:
+		log.ActorID, log.ActorRole = actor.ClientUserID, "client"
+	case actor.Role == "admin" || actor.Role == "member":
+		log.ActorID, log.ActorRole = actor.Id, actor.Role
+	case actor.Role == "system":
+		log.ActorID, log.ActorRole = "", "system"
+	default:
+		return fmt.Errorf("missing event actor")
 	}
-	return tx.QueryRow(`INSERT INTO event_log(event_id,action,description,member_id,gmt_create,from_status,to_status,actor_member_id,actor_client_id)
- VALUES($1,$2,$3,$4,now(),NULLIF($5,'')::event_status_type,NULLIF($6,'')::event_status_type,
- $7,$8) RETURNING event_log_id,gmt_create`,
-		event.ID, log.Action, log.Description, "", log.FromStatus, log.ToStatus, member, client).
+	return tx.QueryRow(`INSERT INTO event_log(event_id,action,description,gmt_create,from_status,to_status,actor_id,actor_role)
+ VALUES($1,$2,$3,now(),NULLIF($4,'')::event_status_type,NULLIF($5,'')::event_status_type,
+ NULLIF($6,'')::uuid,$7) RETURNING event_log_id,gmt_create`,
+		event.ID, log.Action, log.Description, log.FromStatus, log.ToStatus, log.ActorID, log.ActorRole).
 		Scan(&log.EventLogId, &log.GmtCreate)
 }
 
@@ -378,9 +382,9 @@ func CreateEventPhotos(eventId int64, photos []model.EventPhoto, check func(stat
 	if err := check(current.Status, current.Count); err != nil {
 		return err
 	}
-	insert := sq.Insert("event_photo").Columns("event_id", "object_key", "member_id", "gmt_create", "uploader_id")
+	insert := sq.Insert("event_photo").Columns("event_id", "object_key", "gmt_create", "uploader_id")
 	for _, p := range photos {
-		insert = insert.Values(current.ID, p.ObjectKey, "", p.GmtCreate, squirrel.Expr("nullif(?,'')::uuid", p.UploaderID))
+		insert = insert.Values(current.ID, p.ObjectKey, p.GmtCreate, squirrel.Expr("nullif(?,'')::uuid", p.UploaderID))
 	}
 	sql, args, err := insert.ToSql()
 	if err != nil {

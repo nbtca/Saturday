@@ -149,7 +149,7 @@ func ApplyRepair(ctx context.Context, c RepairCommand, prepare func(*model.Event
 			if count >= 20 {
 				return result, ErrPhotoCapacity
 			}
-			_, err = tx.Exec("INSERT INTO event_photo(event_id,object_key,member_id,gmt_create,uploader_id) VALUES($1,$2,'',now(),$3)", e.ID, c.PhotoKey, actor.Id)
+			_, err = tx.Exec("INSERT INTO event_photo(event_id,object_key,gmt_create,uploader_id) VALUES($1,$2,now(),$3)", e.ID, c.PhotoKey, actor.Id)
 		} else {
 			err = tx.Get(&result.RemovedKey, "DELETE FROM event_photo WHERE photo_id=$1 AND event_id=$2 RETURNING object_key", c.PhotoID, e.ID)
 			if errors.Is(err, sql.ErrNoRows) {

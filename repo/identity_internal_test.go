@@ -143,6 +143,13 @@ func TestIdentityMigration(t *testing.T) {
 	check("position=27 AND lease='lease' AND attempts=2 FROM repair_subscription WHERE id='old'")
 	require.NoError(t, RemoveSubscription(t.Context(), &renewal))
 	check("count(*)=0 FROM repair_subscription")
+	require.NoError(t, migrate("000023*.up.sql"))
+	check("actor_id=member_uuid('1000000001') AND actor_role='client' FROM event_log WHERE event_log_id=1")
+	check("actor_id=member_uuid('1000000001') AND actor_role='member' FROM event_log WHERE event_log_id=2")
+	require.NoError(t, migrate("000023*.down.sql"))
+	check("actor_member_id=member_uuid('1000000001') FROM event_log WHERE event_log_id=2")
+	check("member_id='1000000001' FROM event_photo")
+	require.NoError(t, migrate("000023*.up.sql"))
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}
@@ -186,7 +193,7 @@ func TestIdentityMigration(t *testing.T) {
 	event.Status = "open"
 	created := model.EventLog{Action: "create", ToStatus: "open", Actor: model.Identity{Role: "client", ClientUserID: clientID}}
 	require.NoError(t, CreateEvent(&event, &created))
-	check("actor_client_id=(SELECT id FROM users WHERE logto_id='bind') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
+	check("actor_role='client' AND actor_id=(SELECT id FROM users WHERE logto_id='bind') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
 	event.Status = "accepted"
 	event.AssigneeID = memberID
 	log := model.EventLog{EventId: event.EventId, Action: "accept", ActorID: memberID, FromStatus: "open", ToStatus: "accepted", Actor: model.Identity{Role: "member", Id: memberID}}
@@ -202,5 +209,5 @@ func TestIdentityMigration(t *testing.T) {
 	require.Len(t, got.Logs, 2)
 	require.Equal(t, clientID, got.Logs[0].ActorID)
 	require.Equal(t, memberID, got.Logs[1].ActorID)
-	check("actor_member_id=member_uuid('1000000002') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
+	check("actor_role='member' AND actor_id=member_uuid('1000000002') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
 }

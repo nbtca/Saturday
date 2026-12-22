@@ -46,7 +46,7 @@ func TestEventIdentityAndVisibility(t *testing.T) {
 
 	// A failing log write must roll back the state change and journal row.
 	e.Status = util.Accepted
-	change := model.EventLog{Action: "invalid", FromStatus: util.Open, ToStatus: util.Accepted}
+	change := model.EventLog{Actor: model.Identity{Id: admin, Role: "member"}, Action: "invalid", FromStatus: util.Open, ToStatus: util.Accepted}
 	require.Error(t, UpdateEvent(&e, &change))
 	loaded, err = GetEventByKey(e.ID)
 	require.NoError(t, err)

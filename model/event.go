@@ -49,6 +49,7 @@ type EventLog struct {
 	EventLogId  int64    `json:"logId" db:"event_log_id"`
 	EventId     int64    `json:"-" db:"-"`
 	Description string   `json:"description,omitempty"`
+	ActorRole   string   `json:"-" db:"actor_role"`
 	ActorID     string   `json:"-" db:"actor_id"`
 	Action      string   `json:"action"`
 	GmtCreate   string   `json:"gmtCreate" db:"gmt_create"`
