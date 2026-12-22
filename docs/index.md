@@ -27,53 +27,13 @@ has_children: false
 | 维修事件指派         | assign               |      |
 |                      |                      |      |
 
-## API设计
+## 接口文档
 
-```javascript
-// private info => contacts, address...
-// ---Member(成员)---
-GET /members // get all members' public info
-GET /members/{member_id} // get a member's public info
-GET /member/token/logto // create token(login)
+- [用户与成员](api/member.md)
+- [维修工单](api/event.md)
+- [报修人员](api/client.md)
+- [可见范围](field-visibility.md)
+- [升级与回滚](user-identity.md)
+- [MCP](mcp.md)
 
-// following requires Authorization in header
-PUT /member/activate // role member_inactive admin_inactive
-    // change member status to activated
-    // 要求成员先前role为未激活
-
-    //  following  requires role not contains not_activated
-GET /member // get a member's private info // role member
-PUT /member // update member info // role member
-PUT /member/avatar // change avatar // role member
-
-	// following requires role to be admin
-POST /members // bulk create // role admin
-POST /members/{member_id} //create member  // role admin
-PUT /members/{member_id} // update member info  // role admin
-
-// ---Event(事件)---
-GET /events // get all events' public info
-GET /events/{eventId} // get an event's public info
-// delete 
-// following requires Authorization in header
-PUT /events/{eventId}/accept // accept event
-    // 要求事件状态为未接受
-  // following requires to be current member (memberId==event.memberId)
-GET /member/evnets // get the private info of all events that is accepted by member
-GET /member/evnets/{member_id} // get the private info of the event
-POST /member/events/{evemt_id}/commit // commit event for admin approval (event status: accepted=>committed)
-PUT /member/events/{member_id}/commit // alter commit (event status: committed)
-DELETE /member/events/{eventId}/accept // drop event (event status: accepted,committed)
-
-	// following requires role to be admin
-DELETE /events/{eventId}/commit // reject commit (event status: committed=>accepted)
-PUT /events/{eventId}/close // close event (event status: accepted=>closed)
-PUT /events/{eventId}/{member_id} // assign event to member (event status: created => accepted(by assigned member))
-
-//---client(报修人员)---
-GET /clinets
-GET /clients/{clientId}
-POST /client
-POST /client/token
-```
-
+在项目根目录运行 `go run ./cmd/openapi > saturday-openapi.json` 生成当前版本的请求与响应定义。

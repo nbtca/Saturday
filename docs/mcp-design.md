@@ -24,7 +24,7 @@ Other endings matter. An open request can be cancelled. A technician can release
 - [MCP tools](../internal/mcpserver/tools.go) and [profile](../internal/mcpserver/profile.go) expose public repair and member summaries, limited history and an opaque account profile. The [list widget](../internal/mcpserver/repairs.html) searches only the loaded page. A dual-role account sees assignments first and cannot explicitly list its own requests.
 - [Routes](../router/main.go) and the [action rules](../util/event-action.go) already cover most repair writes. Use those rules over older planning examples. Acceptance assigns the caller. There is no general dispatch-to-another-member action. Only a committed repair can be closed. Reject currently records no feedback.
 - [Event delivery](../internal/mcpserver/events.go) supports polling and optional signed webhooks. Creation, assignment and status changes cover many alerts. They miss a revised submission, clearing an assignee and photo changes. A destination of `accepted` alone cannot distinguish a claim from a return.
-- [Account links](user-identity.md) support both relationships. [Ticket identity](event-identity.md) uses numeric `eventId` in MCP. Keep member IDs as strings with leading zeros. Never ask users for database UUIDs, Logto subjects or their own member number to monitor themselves.
+- [Account links](user-identity.md) support both relationships. [Ticket identity](event-identity.md) uses numeric `eventId` in MCP. Resolve visible user UUIDs from directory results. Never ask users for database UUIDs, Logto subjects or their own member number to monitor themselves.
 
 ## Make discovery useful
 
@@ -92,7 +92,7 @@ Subscribe to outcomes through the existing events extension. Avoid separate watc
 | “Tell me when #42 closes” | `repair.status_changed {eventId:42,status:"closed"}` | Today · any event reader |
 | “Show every new request” | `repair.created {}` | Today · any event reader, explicit queue-wide opt-in |
 | “Tell me when a repair goes back into the queue” | `repair.status_changed {status:"open"}` | Today · any event reader, excludes initial creation |
-| “Who took a repair?” | `repair.assigned {memberId:"0012345678"}` or filter by ticket | Today · any event reader, includes reassignment |
+| “Who took a repair?” | `repair.assigned {assigneeId:"10000000-0000-4000-8000-000000000001"}` or filter by ticket | Today · any event reader, public assignees only |
 | “When should I review?” | `repair.status_changed {status:"committed"}` | Today · public transition, misses revisions |
 | “Follow all my requests” | `repair.request_updated {}` | New · event reader with requester link, own tickets only, assignment, release and status changes |
 | “Tell me when my workload changes” | `repair.assignment_changed {change?}` | New · active worker, self only, gained or lost including release and reassignment |

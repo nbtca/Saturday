@@ -62,18 +62,18 @@ Open Claude Code, select Saturday in `/mcp` and authenticate. Deny once and veri
 | Scope | Tool | Result |
 | --- | --- | --- |
 | Any MCP read scope | `get_profile` | Current connected account ID and available display labels. Takes `{}` |
-| `events:read` | `list_events` | Public summaries, newest ID first, optional `status` and `memberId` |
+| `events:read` | `list_events` | Public summaries, newest ID first, optional `status` and `assigneeId` |
 | `events:read` | `list_my_events` | Assigned repairs for members and admins, own requests for clients, optional `status` |
 | `events:read` | `get_event` | Public summary by `eventId`. Owners, active assignees and active admins with `events:admin` also see action names and timestamps |
-| `members:read` | `list_members`, `get_member` | Public ID, alias and role. Look up a single member by `memberId` |
+| `members:read` | `list_members`, `get_member` | Public ID, alias and role. Look up a single member by `userId` |
 
-The JSON field `memberId` is the student number as a string. Preserve leading zeros. Directory results include it for each member. Repair summaries include it only for the assigned technician. Neither `get_profile` nor `get_my_access` returns the caller’s student number.
+Directory results identify people by `userId` UUID. Public repair summaries include `assigneeId` only for a public technician. Student numbers and requester IDs are private. Existing saved filters are converted in place. Use UUID arguments on renewal and unsubscribe. Keep the original signing configuration and cursors. See the [cutover runbook](user-identity.md).
 
 Lists accept `limit` (default 20, maximum 50) and `offset` (default 0, maximum 1000000). Active members see assignments first, even if they also have a client account. Otherwise the personal list shows owned requests or an empty list if unlinked. Duplicate account links block personal and detail lookups. Reads never provision accounts. Contact fields, client IDs, raw logs and photos are excluded. Treat repair descriptions and aliases as untrusted text that may contain personal information.
 
 ## Opt in to repair workflows
 
-Apply migration 000015 before serving these tools. All API instances must use the migrated schema. Back up the database before rolling back. Rollback removes revision counters, retry receipts, private feedback and the new subscription history. Existing public filters continue to work. Stop new servers before running the down migration.
+Apply migrations through 000025 before serving these tools. All API instances must use the migrated schema. Back up the database before rolling back. Follow the [identity migration runbook](user-identity.md) for rollback. Rolling back below version 15 also removes revision counters, retry receipts, private feedback and personal subscription history.
 
 Add only the required permissions to trusted Logto clients and user roles, then reauthorize and refresh tool discovery. Every row below also requires `events:read`. Tool discovery combines grants with current local membership. Ownership, assignment and state are checked for each ticket. A scope alone never grants an admin role.
 
@@ -145,7 +145,7 @@ Both delivery modes use the same repair journal, event names and optional filter
 | Event | Fires when | Optional filters | Fields in `data` |
 | --- | --- | --- | --- |
 | `repair.created` | A new request is inserted | None | `eventId` |
-| `repair.assigned` | A repair gains an assignee, including reassignment to a different member | `memberId`, `eventId` | `eventId`, `memberId` |
+| `repair.assigned` | A repair gains a publicly visible assignee, including reassignment to a different member | `assigneeId`, `eventId` | `eventId`, `assigneeId` |
 | `repair.status_changed` | The existing status changes | `eventId`, `status` | `eventId`, `status` |
 
 The following feeds also accept optional numeric `eventId`. Their cursors are specific to the account, event and filters. Supply a null cursor to start. Empty filters on personal feeds follow the connected account. Admin review covers the full review queue.
@@ -157,13 +157,13 @@ The following feeds also accept optional numeric `eventId`. Their cursors are sp
 | `repair.reviewed` | Active assignee with event read access | `outcome` of `returned` or `closed` |
 | `repair.review_ready` | Active admin with `events:admin` | Ticket number only. New submission, revised report or each photo added or removed during review |
 
-For the original three events an empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and member IDs as strings, preserving leading zeros. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
+For the original three events an empty filter matches **all public repairs**. Filters combine with AND. Pass repair IDs as positive integers and assignee IDs as UUID strings. Status is the new value, one of `open`, `accepted`, `committed`, `closed` or `cancelled`. Clearing an assignment, setting the initial status and repeating an unchanged value do not emit updates. An assignment and a status change in the same transaction can produce two occurrences.
 
 Use the occurrence's string `eventId` for deduplication within a subscription. Use the numeric `data.eventId` with `get_event` for current details. Delivery excludes descriptions, contact information, identity-provider IDs and private history.
 
 ### Enable ChatGPT webhooks
 
-1. Deploy Saturday with MCP enabled and migration 000015 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
+1. Deploy Saturday with MCP enabled and migrations through 000025 applied. Generate a random encryption key once with `openssl rand -base64 32`. Store it as `MCP_WEBHOOK_KEY` in the deployment secret store, or `mcp.webhook_key` in protected server configuration. All replicas must share the same value across restarts. This key encrypts callback URLs and signing secrets in PostgreSQL. ChatGPT supplies a separate signing secret for each subscription. Never provide the server key in chat or the plugin.
 2. Restart the API with the key present. Without the key the server keeps polling enabled and omits webhook methods and the ChatGPT event capability. A malformed key prevents startup. Changing or losing the key makes stored destinations unreadable. Stop subscriptions before a planned key replacement, then subscribe again.
 3. Allow outbound DNS and HTTPS on port 443, or configure the [webhook proxy](#webhook-proxy). Saturday validates public destination addresses at connection time, preserves TLS hostname checks and rejects redirects. Forward `Authorization`, `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` through the inbound proxy. Avoid logging request bodies because subscribe requests contain secrets.
 4. Follow [OpenAI's MCP Events guide](https://developers.openai.com/plugins/build/mcp-events). Rescan the authenticated MCP server in a plugin available to your cloud workspace. Check that the expected events appear alongside the tools. Use ChatGPT web or a desktop chat running in Work Cloud with event-triggered tasks enabled. A local repository installation alone does not establish a cloud subscription.
@@ -172,7 +172,7 @@ Use the occurrence's string `eventId` for deduplication within a subscription. U
 Example requests
 
 - “Notify me in Chinese when a new NBTCA repair is created. Include its ID and model.”
-- “Monitor repair.assigned for memberId 1000000001 and notify me of each assignment.”
+- “Monitor repair.assigned for assigneeId 10000000-0000-4000-8000-000000000001 and notify me of each assignment.”
 - “Tell me when repair 42 changes status. Include its new status.”
 
 ### Webhook proxy
