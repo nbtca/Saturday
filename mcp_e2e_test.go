@@ -147,7 +147,7 @@ func TestMCPPostgres(t *testing.T) {
 	_, err = db.Exec("INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('bob'),now(),now())")
 	require.Error(t, err)
 	var count int
-	require.NoError(t, db.QueryRow("SELECT count(*) FROM client").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM client_profile").Scan(&count))
 	require.Equal(t, 2, count)
 	testRepairFeed(t, f, db)
 	testRepairTransitions(t, f, db)

@@ -26,7 +26,7 @@ func TestCreateEventPhotosChecksCapacityUnderLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	var eventId int64
-	if err := db.Get(&eventId, `INSERT INTO event (requester_id, gmt_create, gmt_modified,status) VALUES ((SELECT user_id FROM client_profile WHERE client_id=1), now(), now(),'accepted') RETURNING number`); err != nil {
+	if err := db.Get(&eventId, `INSERT INTO event (requester_id, gmt_create, gmt_modified,status) VALUES ((SELECT user_id FROM client_profile LIMIT 1), now(), now(),'accepted') RETURNING number`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

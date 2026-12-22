@@ -122,7 +122,6 @@ type EventFilter struct {
 	Limit        uint64
 	Status       []string
 	Order        string
-	MemberId     string
 }
 
 func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squirrel.Eq) squirrel.SelectBuilder {
@@ -135,7 +134,7 @@ func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squi
 	if len(f.Status) > 0 {
 		stat = stat.Where(squirrel.Eq{"e.status": f.Status})
 	}
-	if f.MemberId != "" || f.AssigneeID != "" {
+	if f.AssigneeID != "" {
 		// Apply the same visibility policy to totals as to directory results.
 		visible := directoryStatement(squirrel.Select("user_id").From("member_view"), f.Viewer)
 		keys, params, _ := visible.ToSql()
@@ -143,9 +142,6 @@ func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squi
 	}
 	if f.AssigneeID != "" {
 		stat = stat.Where(squirrel.Eq{"e.assignee_id": f.AssigneeID})
-	}
-	if f.MemberId != "" {
-		stat = stat.Where(squirrel.Eq{"e.member_id": f.MemberId})
 	}
 	for _, condition := range conditions {
 		stat = stat.Where(condition)

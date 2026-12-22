@@ -150,6 +150,14 @@ func TestIdentityMigration(t *testing.T) {
 	check("actor_member_id=member_uuid('1000000001') FROM event_log WHERE event_log_id=2")
 	check("member_id='1000000001' FROM event_photo")
 	require.NoError(t, migrate("000023*.up.sql"))
+	db.MustExec("UPDATE client_profile SET client_id=42 WHERE client_id=2")
+	db.MustExec("CREATE TEMP TABLE client_rollback AS SELECT user_id,client_id FROM client_profile")
+	require.NoError(t, migrate("000024*.up.sql"))
+	db.MustExec("INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('after'),now(),now())")
+	require.NoError(t, migrate("000024*.down.sql"))
+	check("client_id=43 FROM client_profile WHERE user_id=account_for('after')")
+	check("client_id=42 FROM event_view WHERE number=2")
+	require.NoError(t, migrate("000024*.up.sql"))
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}

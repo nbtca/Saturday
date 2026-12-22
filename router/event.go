@@ -38,7 +38,6 @@ func (EventRouter) GetPublicEventByPage(c context.Context, input *struct {
 	Status     []string `query:"status"`
 	Order      string   `query:"order" default:"ASC"`
 	AssigneeID string   `query:"assigneeId" format:"uuid"`
-	MemberId   string   `query:"memberId" maxLength:"10" doc:"Only events assigned to this member"`
 }) (*util.CommonResponse[[]model.PublicEvent], error) {
 	viewer, err := repairViewer(c)
 	if err != nil {
@@ -49,11 +48,10 @@ func (EventRouter) GetPublicEventByPage(c context.Context, input *struct {
 	}
 	filter := repo.EventFilter{
 		Viewer: viewer, AssigneeID: input.AssigneeID,
-		Offset:   input.Offset,
-		Limit:    input.Limit,
-		Status:   input.Status,
-		Order:    input.Order,
-		MemberId: input.MemberId,
+		Offset: input.Offset,
+		Limit:  input.Limit,
+		Status: input.Status,
+		Order:  input.Order,
 	}
 	events, count, err := service.EventServiceApp.GetPublicEventsWithCount(filter)
 	if err != nil {
