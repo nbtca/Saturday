@@ -3,7 +3,6 @@ package router
 import (
 	"context"
 	"database/sql"
-	"log"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -46,7 +45,7 @@ func (MemberRouter) GetPublicMemberByPage(ctx context.Context, input *struct {
 }
 
 func (MemberRouter) GetMemberByPage(ctx context.Context, input *GetMemberByPageInput) (*util.CommonResponse[[]model.Member], error) {
-	_, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	_, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +57,7 @@ func (MemberRouter) GetMemberByPage(ctx context.Context, input *GetMemberByPageI
 }
 
 func (MemberRouter) GetMemberById(ctx context.Context, input *GetMemberInput) (*util.CommonResponse[model.Member], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -89,32 +88,14 @@ func (MemberRouter) CreateTokenViaLogtoToken(c context.Context, input *struct {
 	}
 
 	mappedRole := service.MemberServiceApp.MapLogtoUserRole(logto_roles)
-	if mappedRole != member.Role && mappedRole != "" {
-		member.Role = mappedRole
-		err = service.MemberServiceApp.UpdateMember(member)
-		if err != nil {
-			return nil, huma.Error422UnprocessableEntity("error at syncing member role" + err.Error())
-		}
+	if mappedRole == "" || (member.Role != mappedRole && member.Role != mappedRole+"_inactive" && !(member.Role == "member" && mappedRole == "admin")) {
+		return nil, huma.Error403Forbidden("membership role unavailable")
 	}
-
 	t, err := service.MemberServiceApp.CreateToken(member)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	patchLogtoUserRequest := dto.PatchLogtoUserRequest{}
-
-	if member.Alias != "" && user.Name == "" {
-		patchLogtoUserRequest.Name = member.Alias
-	}
-	if member.Avatar != "" && user.Avatar == "" {
-		patchLogtoUserRequest.Avatar = member.Avatar
-	}
-
-	_, err = service.LogtoServiceApp.PatchUserById(user.Id, patchLogtoUserRequest)
-	if err != nil {
-		log.Println(err)
-	}
 	return util.MakeCommonResponse(dto.CreateMemberTokenResponse{
 		Member: member,
 		Token:  t,
@@ -122,7 +103,7 @@ func (MemberRouter) CreateTokenViaLogtoToken(c context.Context, input *struct {
 }
 
 func (MemberRouter) Create(ctx context.Context, input *CreateMemberInput) (*util.CommonResponse[model.Member], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +118,7 @@ func (MemberRouter) Create(ctx context.Context, input *CreateMemberInput) (*util
 }
 
 func (MemberRouter) Activate(ctx context.Context, input *ActivateMemberInput) (*util.CommonResponse[model.Member], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member_inactive", "admin_inactive")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member_inactive", "admin_inactive")
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +146,7 @@ func (MemberRouter) Activate(ctx context.Context, input *ActivateMemberInput) (*
 }
 
 func (MemberRouter) Update(ctx context.Context, input *UpdateMemberInput) (*util.CommonResponse[model.Member], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -173,24 +154,15 @@ func (MemberRouter) Update(ctx context.Context, input *UpdateMemberInput) (*util
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
-	if input.Body.Visibility != "" {
-		member.Visibility = input.Body.Visibility
-	}
-	if input.Body.Phone != nil {
-		member.Phone = *input.Body.Phone
-	}
-	if input.Body.QQ != nil {
-		member.QQ = *input.Body.QQ
-	}
-	err = service.MemberServiceApp.UpdateMember(member)
+	member, err = repo.UpdateOwnMembership(ctx, member.UserID, input.Body.Visibility, input.Body.Phone, input.Body.QQ)
 	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+		return nil, huma.Error422UnprocessableEntity("cannot update membership")
 	}
 	return util.MakeCommonResponse(member), nil
 }
 
 func (MemberRouter) UpdateBasic(ctx context.Context, input *UpdateMemberBasicInput) (*util.CommonResponse[model.Member], error) {
-	_, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	_, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +190,7 @@ func (MemberRouter) UpdateBasic(ctx context.Context, input *UpdateMemberBasicInp
 }
 
 func (MemberRouter) UpdateAvatar(ctx context.Context, input *UpdateMemberAvatarInput) (*util.CommonResponse[model.Member], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -226,8 +198,8 @@ func (MemberRouter) UpdateAvatar(ctx context.Context, input *UpdateMemberAvatarI
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
+	_, err = repo.UserProfile(ctx, auth.ID, "", &model.UserChanges{Avatar: &input.Body.Avatar})
 	member.Avatar = input.Body.Avatar
-	err = service.MemberServiceApp.UpdateMember(member)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -235,7 +207,7 @@ func (MemberRouter) UpdateAvatar(ctx context.Context, input *UpdateMemberAvatarI
 }
 
 func (MemberRouter) GetNotificationPreferences(ctx context.Context, input *GetMemberInput) (*util.CommonResponse[[]model.NotificationPreferenceItem], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +219,7 @@ func (MemberRouter) GetNotificationPreferences(ctx context.Context, input *GetMe
 }
 
 func (MemberRouter) UpdateNotificationPreferences(ctx context.Context, input *UpdateNotificationPreferencesInput) (*util.CommonResponse[string], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}

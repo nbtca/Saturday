@@ -61,7 +61,7 @@ func (EventRouter) GetPublicEventByPage(c context.Context, input *struct {
 }
 
 func (er EventRouter) GetEventById(ctx context.Context, input *GetEventByIdInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin", "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin", "client")
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (er EventRouter) GetEventById(ctx context.Context, input *GetEventByIdInput
 
 // return events that is accepted by current member
 func (EventRouter) GetMemberEventByPage(ctx context.Context, input *GetMemberEventByPageInput) (*util.CommonResponse[[]model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (EventRouter) GetMemberEventByPage(ctx context.Context, input *GetMemberEve
 // ExportEventsToXlsx exports events to XLSX format
 // Note: This endpoint returns raw file data instead of CommonResponse
 func (EventRouter) ExportEventsToXlsx(ctx context.Context, input *ExportEventsToXlsxInput) (*huma.StreamResponse, error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (EventRouter) ExportEventsToXlsx(ctx context.Context, input *ExportEventsTo
 }
 
 func (EventRouter) Accept(ctx context.Context, input *AcceptEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (EventRouter) Accept(ctx context.Context, input *AcceptEventInput) (*util.C
 }
 
 func (EventRouter) Drop(ctx context.Context, input *DropEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -204,11 +204,16 @@ func (EventRouter) Drop(ctx context.Context, input *DropEventInput) (*util.Commo
 	if err := service.EventServiceApp.Act(&event, identity, util.Drop); err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
+	event.Member = nil
+	if !canViewEvent(event, auth, identity.ClientUserID) {
+		event.Logs = model.CreatePublicEvent(event).Logs
+		event.Photos = nil
+	}
 	return util.MakeCommonResponse(event), nil
 }
 
 func (EventRouter) Commit(ctx context.Context, input *CommitEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +234,7 @@ func (EventRouter) Commit(ctx context.Context, input *CommitEventInput) (*util.C
 }
 
 func (EventRouter) AlterCommit(ctx context.Context, input *AlterCommitEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +265,7 @@ func (EventRouter) UploadPhotos(ctx context.Context, input *UploadEventPhotosInp
 		}
 	}
 
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +311,7 @@ func (EventRouter) UploadPhotos(ctx context.Context, input *UploadEventPhotosInp
 }
 
 func (EventRouter) DeletePhoto(ctx context.Context, input *DeleteEventPhotoInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +336,7 @@ func (EventRouter) DeletePhoto(ctx context.Context, input *DeleteEventPhotoInput
 }
 
 func (EventRouter) RejectCommit(ctx context.Context, input *RejectCommitEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +354,7 @@ func (EventRouter) RejectCommit(ctx context.Context, input *RejectCommitEventInp
 }
 
 func (EventRouter) Close(ctx context.Context, input *CloseEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +372,7 @@ func (EventRouter) Close(ctx context.Context, input *CloseEventInput) (*util.Com
 }
 
 func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClientEventByPageInput) (*util.CommonResponse[[]model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +402,7 @@ func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClient
 }
 
 func (EventRouter) Create(ctx context.Context, input *CreateClientEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +428,7 @@ func (EventRouter) Create(ctx context.Context, input *CreateClientEventInput) (*
 }
 
 func (er EventRouter) Update(ctx context.Context, input *UpdateClientEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +470,7 @@ func (er EventRouter) Update(ctx context.Context, input *UpdateClientEventInput)
 }
 
 func (er EventRouter) Cancel(ctx context.Context, input *CancelClientEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
@@ -499,16 +504,16 @@ type EventVisibilityInput struct {
 	EventPathInput
 }
 
-func (EventRouter) DeleteEvent(_ context.Context, input *EventVisibilityInput) (*struct{}, error) {
-	return changeEventVisibility(input, true)
+func (EventRouter) DeleteEvent(ctx context.Context, input *EventVisibilityInput) (*struct{}, error) {
+	return changeEventVisibility(ctx, input, true)
 }
 
-func (EventRouter) RestoreEvent(_ context.Context, input *EventVisibilityInput) (*struct{}, error) {
-	return changeEventVisibility(input, false)
+func (EventRouter) RestoreEvent(ctx context.Context, input *EventVisibilityInput) (*struct{}, error) {
+	return changeEventVisibility(ctx, input, false)
 }
 
-func changeEventVisibility(input *EventVisibilityInput, deleted bool) (*struct{}, error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+func changeEventVisibility(ctx context.Context, input *EventVisibilityInput, deleted bool) (*struct{}, error) {
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}

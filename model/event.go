@@ -1,12 +1,6 @@
 package model
 
-import (
-	"bytes"
-	"database/sql"
-	"fmt"
-
-	md "github.com/nao1215/markdown"
-)
+import "database/sql"
 
 type Event struct {
 	RequesterID       string        `json:"-" db:"requester_id"`
@@ -30,16 +24,6 @@ type Event struct {
 	Photos            []EventPhoto  `json:"photos" db:"-"`
 	GmtCreate         string        `json:"gmtCreate" db:"gmt_create"`
 	GmtModified       string        `json:"gmtModified" db:"gmt_modified"`
-}
-
-func (e Event) ToMarkdown() *md.Markdown {
-	buf := new(bytes.Buffer)
-	markdown := md.NewMarkdown(buf).H2("Description")
-	markdown.PlainText(e.Problem)
-	if e.Model != "" {
-		markdown.BulletList(fmt.Sprintf("Model: %s", e.Model))
-	}
-	return markdown
 }
 
 type EventLog struct {
@@ -120,24 +104,16 @@ type EventActionNotifyResponse struct {
 }
 
 type EventExported struct {
-	EventId                int64
-	UserID                 string
-	MemberName             string
-	MemberSection          string
-	MemberPhone            string
-	EventSize              string
-	EventDescription       string
-	EventGithubIssueNumber int
-	EventStatus            string
-	ClosedByUserID         string
-	CreatedAt              string
-	ClosedAt               string
+	EventId        int64
+	UserID         string
+	EventSize      string
+	EventStatus    string
+	ClosedByUserID string
+	CreatedAt      string
+	ClosedAt       string
 }
 
 type EventExportedGroupedByMember struct {
-	UserID        string
-	MemberName    string
-	MemberSection string
-	MemberPhone   string
-	Hour          float64
+	UserID string
+	Hour   float64
 }

@@ -28,14 +28,8 @@ type Member struct {
 	GmtModified             string                  `json:"gmtModified" db:"gmt_modified"`
 }
 
-// GetNotificationPreferences returns the notification preferences with defaults if not set
+// Scan handles missing settings. An explicit all-false preference opts out.
 func (m *Member) GetNotificationPreferences() NotificationPreferences {
-	// If preferences are all false (zero value), return defaults
-	if !m.NotificationPreferences.NewEventCreated &&
-		!m.NotificationPreferences.EventAssignedToMe &&
-		!m.NotificationPreferences.EventStatusChanged {
-		return DefaultNotificationPreferences()
-	}
 	return m.NotificationPreferences
 }
 

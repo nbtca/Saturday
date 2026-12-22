@@ -21,7 +21,7 @@ func getMemberStatement() squirrel.SelectBuilder {
 	return sq.Select(memberFields...).Columns("logto_id", "github_id", "notification_preferences").From("member_view")
 }
 
-func ExistMember(id string) (bool, error) {
+func StudentNumberRegistered(id string) (bool, error) {
 	var count int
 	sql, args, _ := sq.Select("count(*) as count").From("member_view").Where(squirrel.Eq{"student_id": id}).ToSql()
 	err := db.Get(&count, sql, args...)
@@ -155,7 +155,6 @@ func UpdateMember(member model.Member) error {
 		return errors.New("display fields cannot include the student number")
 	}
 	sql, args, _ := sq.Update("member_profile").
-		Set("github_id", member.GithubId).
 		Set("visibility", member.Visibility).
 		Set("join_year", member.JoinYear).Set("name", member.Name).
 		Set("section", member.Section).
@@ -195,7 +194,7 @@ func UpdateNotificationPreferences(userID string, preferences model.Notification
 		Set("gmt_modified", util.GetDate()).
 		Where(squirrel.Eq{"user_id": userID}).Where("deleted_at IS NULL").ToSql()
 
-	if _, err = db.Exec(sql, args...); err != nil {
+	if err = db.QueryRow(sql+" RETURNING user_id", args...).Scan(&userID); err != nil {
 		return err
 	}
 	return nil
@@ -215,4 +214,20 @@ func GetMembersWithNotificationEnabled(notifType model.NotificationType) ([]mode
 		return []model.Member{}, err
 	}
 	return members, nil
+}
+
+func UpdateGithubIdentity(userID, githubID string) error {
+	_, err := db.Exec("UPDATE member_profile SET github_id=$2 WHERE user_id=$1 AND deleted_at IS NULL", userID, githubID)
+	return err
+}
+
+// Self-service must never write back an older role, cohort or user profile.
+func UpdateOwnMembership(ctx context.Context, userID, visibility string, phone, qq *string) (model.Member, error) {
+	err := db.QueryRowContext(ctx, `UPDATE member_profile SET visibility=coalesce(nullif($2,'')::member_visibility,visibility),
+ phone=coalesce($3,phone),qq=coalesce($4,qq),gmt_modified=now()
+ WHERE user_id=$1 AND deleted_at IS NULL RETURNING user_id`, userID, visibility, phone, qq).Scan(&userID)
+	if err != nil {
+		return model.Member{}, err
+	}
+	return GetActiveMemberByUserID(userID)
 }

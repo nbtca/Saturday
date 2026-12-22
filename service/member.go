@@ -94,7 +94,7 @@ func (service *MemberService) CreateMember(member *model.Member) error {
 			SetMessage("Validation Failed").
 			AddDetailError("member", "role", "invalid role")
 	}
-	exist, err := repo.ExistMember(member.StudentID)
+	exist, err := repo.StudentNumberRegistered(member.StudentID)
 	if err != nil {
 		return err
 	}
@@ -117,23 +117,6 @@ func (service *MemberService) CreateToken(member model.Member) (string, error) {
 	res, err := util.CreateToken(util.Payload{Who: member.UserID, Role: member.Role})
 	return res, err
 }
-
-// func (service *MemberService) UpdateBasic(member model.Member) error {
-// 	exist, err := repo.ExistRole(member.Role)
-// 	if err != nil {
-// 		return err
-// 	}
-// 	if !exist {
-// 		return util.
-// 			MakeServiceError(http.StatusUnprocessableEntity).
-// 			SetMessage("Validation Failed").
-// 			AddDetailError("member", "role", "invalid role")
-// 	}
-// 	if err := repo.UpdateMember(member); err != nil {
-// 		return err
-// 	}
-// 	return nil
-// }
 
 func (service MemberService) MapLogtoUserRole(roles []LogtoUserRole) string {
 	role := ""
@@ -212,14 +195,6 @@ func (service *MemberService) GetNotificationPreferences(userID string) ([]model
 
 // UpdateNotificationPreferences updates the notification preferences for a member
 func (service *MemberService) UpdateNotificationPreferences(userID string, preferences model.NotificationPreferences) error {
-	exist, err := repo.ExistMember(userID)
-	if err != nil {
-		return err
-	}
-	if !exist {
-		return util.MakeServiceError(http.StatusNotFound).SetMessage("Member not found")
-	}
-
 	if err := repo.UpdateNotificationPreferences(userID, preferences); err != nil {
 		return err
 	}

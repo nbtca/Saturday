@@ -275,7 +275,7 @@ func apply(ctx context.Context, op util.Action, q change, f fields) (*mcp.CallTo
 		ctx = context.WithValue(ctx, accessKey{}, nil)
 	}
 	if !result.Replayed {
-		service.PublishRepair(result, info.UserID)
+		service.PublishRepair(result)
 	}
 	_, out, err := getEvent(ctx, nil, eventID{result.Event.EventId})
 	out.Replayed = result.Replayed

@@ -41,6 +41,10 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 	require.NotContains(t, request("GET", "/events?assigneeId="+alex, "", 200), "Laptop")
 	require.NotContains(t, request("GET", "/members", "", 200), "Alex")
 	request("PATCH", "/member", member, 200, `{"visibility":"public"}`)
+	request("PUT", "/member/notification-preferences", member, 200, `{"preferences":[{"notificationType":"event_status_changed","enabled":false}]}`)
+	require.NotContains(t, request("GET", "/member/notification-preferences", member, 200), `"enabled":true`)
+	request("PATCH", "/me", member, 422, `{"alias":"1000000001"}`)
+	require.Contains(t, request("PATCH", "/me", member, 200, `{"bio":"Volunteer technician"}`), "Volunteer technician")
 	request("GET", "/events/1/contact", "", 401)
 	request("GET", "/events/1/contact", admin, 404)
 	var contact map[string]any
