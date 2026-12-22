@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/nbtca/saturday/router"
@@ -20,9 +21,12 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 	require.NoError(t, db.QueryRow("SELECT account_for('alex'),account_for('kim')").Scan(&alex, &kim))
 	admin := util.GenToken("admin", kim)
 	member := util.GenToken("member", alex)
-	request := func(method, path, token string, status int) string {
+	request := func(method, path, token string, status int, body ...string) string {
 		t.Helper()
-		r := httptest.NewRequest(method, path, nil)
+		r := httptest.NewRequest(method, path, strings.NewReader(strings.Join(body, "")))
+		if len(body) > 0 {
+			r.Header.Set("Content-Type", "application/json")
+		}
 		r.Header.Set("Authorization", token)
 		response := httptest.NewRecorder()
 		api.ServeHTTP(response, r)
@@ -30,6 +34,13 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 		return response.Body.String()
 	}
 	require.Contains(t, request("GET", "/me", member, 200), alex)
+	request("GET", "/members/1000000001", "", 422)
+	require.Contains(t, request("GET", "/member", member, 200), `"studentId":"1000000001"`)
+	require.Contains(t, request("PATCH", "/member", member, 200, `{"visibility":"private"}`), `"visibility":"private"`)
+	require.NotContains(t, request("GET", "/events/1", "", 200), alex)
+	require.NotContains(t, request("GET", "/events?assigneeId="+alex, "", 200), "Laptop")
+	require.NotContains(t, request("GET", "/members", "", 200), "Alex")
+	request("PATCH", "/member", member, 200, `{"visibility":"public"}`)
 	request("GET", "/events/1/contact", "", 401)
 	request("GET", "/events/1/contact", admin, 404)
 	var contact map[string]any

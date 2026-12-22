@@ -66,7 +66,7 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 	for i, v := range events {
 		eventsExported[i] = model.EventExported{
 			EventId:          v.Event.Number,
-			MemberId:         v.Member.MemberId.String,
+			UserID:           v.Member.UserID.String,
 			EventDescription: v.Event.Problem,
 			MemberName:       v.Member.Name.String,
 			MemberSection:    v.Member.Section.String,
@@ -76,26 +76,22 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 			CreatedAt:        v.Event.GmtCreate,
 			ClosedAt:         v.Event.GmtModified,
 		}
-		log.Println("event", v.Event)
-		log.Println("closed_by", v.Admin)
-		if v.Admin.Member().MemberId != "" {
-			eventsExported[i].ClosedByMemberId = v.Admin.MemberId.String
-		}
+		eventsExported[i].ClosedByUserID = v.Admin.UserID.String
 	}
 	const MaxHour = 8
 	groupedByMember := make(map[string]model.EventExportedGroupedByMember)
 	for _, event := range eventsExported {
-		memberId := event.MemberId
-		if _, exists := groupedByMember[memberId]; !exists {
-			groupedByMember[memberId] = model.EventExportedGroupedByMember{
-				MemberId:      event.MemberId,
+		userID := event.UserID
+		if _, exists := groupedByMember[userID]; !exists {
+			groupedByMember[userID] = model.EventExportedGroupedByMember{
+				UserID:        event.UserID,
 				MemberName:    event.MemberName,
 				MemberSection: event.MemberSection,
 				MemberPhone:   event.MemberPhone,
 				Hour:          2, // Base hour for each member
 			}
 		}
-		group := groupedByMember[memberId]
+		group := groupedByMember[userID]
 		sizeHour := EventSizeToHour(event.EventSize) // Increment hour count for each event
 		if sizeHour > 0 {
 			group.Hour += sizeHour
@@ -105,7 +101,7 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 		if group.Hour > MaxHour {
 			group.Hour = MaxHour // Cap the hour count at MaxHour
 		}
-		groupedByMember[memberId] = group
+		groupedByMember[userID] = group
 	}
 
 	result := make([]model.EventExportedGroupedByMember, 0, len(groupedByMember))
@@ -133,7 +129,7 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 	excelFile.SetCellValue(groupedByMemberSheet, "D1", "联系方式")
 	excelFile.SetCellValue(groupedByMemberSheet, "E1", "时长")
 	for i, event := range result {
-		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("A%v", i+2), event.MemberId)
+		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("A%v", i+2), event.UserID)
 		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("B%v", i+2), event.MemberName)
 		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("C%v", i+2), event.MemberSection)
 		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("D%v", i+2), event.MemberPhone)
@@ -159,7 +155,7 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 	excelFile.SetCellValue(overAllSheet, "K1", "GithubIssue")
 	githubIssueBaseUrl := fmt.Sprintf("https://github.com/%v/%v/issues", viper.GetString("github.owner"), viper.GetString("GITHUB_REPO"))
 	for i, event := range eventsExported {
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("A%v", i+2), event.MemberId)
+		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("A%v", i+2), event.UserID)
 		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("B%v", i+2), event.MemberName)
 		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("C%v", i+2), event.MemberSection)
 		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("D%v", i+2), event.EventId)
@@ -168,7 +164,7 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("G%v", i+2), event.EventStatus)
 		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("H%v", i+2), event.CreatedAt)
 		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("I%v", i+2), event.ClosedAt)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("J%v", i+2), event.ClosedByMemberId)
+		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("J%v", i+2), event.ClosedByUserID)
 		if event.EventGithubIssueNumber != 0 {
 			excelFile.SetCellValue(overAllSheet, fmt.Sprintf("K%v", i+2), fmt.Sprintf("%v/%v", githubIssueBaseUrl, event.EventGithubIssueNumber))
 		}
@@ -196,8 +192,8 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 	return excelFile, nil
 }
 
-func (service EventService) GetMemberEvents(f repo.EventFilter, memberId string) ([]model.Event, error) {
-	return repo.GetMemberEvents(f, memberId)
+func (service EventService) GetMemberEvents(f repo.EventFilter, userID string) ([]model.Event, error) {
+	return repo.GetMemberEvents(f, userID)
 }
 
 func (service EventService) GetClientEvents(f repo.EventFilter, clientUserID string) ([]model.Event, error) {
@@ -236,12 +232,12 @@ func (service EventService) GetPublicEventsWithCount(f repo.EventFilter) ([]mode
 	return events, count, nil
 }
 
-func (service EventService) GetMemberEventsWithCount(f repo.EventFilter, memberId string) ([]model.Event, int64, error) {
-	events, err := repo.GetMemberEvents(f, memberId)
+func (service EventService) GetMemberEventsWithCount(f repo.EventFilter, userID string) ([]model.Event, int64, error) {
+	events, err := repo.GetMemberEvents(f, userID)
 	if err != nil {
 		return nil, 0, err
 	}
-	count, err := repo.CountMemberEvents(f, memberId)
+	count, err := repo.CountMemberEvents(f, userID)
 	if err != nil {
 		return nil, 0, err
 	}

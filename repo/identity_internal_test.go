@@ -163,12 +163,16 @@ func TestIdentityMigration(t *testing.T) {
 	retry := model.Client{LogtoId: client.LogtoId}
 	require.NoError(t, CreateClient(&retry))
 	require.Equal(t, client.UserID, retry.UserID)
-	m, err := GetMemberById("1000000002")
+	// Reconcile the legacy pending membership before retiring bind_member.
+	db.MustExec("SELECT bind_member('1000000002','bind')")
+	require.NoError(t, migrate("000025*.up.sql"))
+	check("inviter_id=account_for('bind') AND accepted_user_id=account_for('shared') FROM repair_invitation")
+	require.NoError(t, migrate("000025*.down.sql"))
+	check("invited_by='1000000002' AND accepted_member='1000000001' FROM repair_invitation")
+	require.NoError(t, migrate("000025*.up.sql"))
+	m, err := GetActiveMemberByUserID(client.UserID)
 	require.NoError(t, err)
-	require.Equal(t, "Updated", m.Alias)
-	require.Equal(t, "/new.png", m.Avatar)
-	require.Equal(t, "Revised", m.Profile)
-	m.LogtoId = client.LogtoId
+	m.Alias, m.Avatar, m.Bio = "Updated", "/new.png", "Revised"
 	require.NoError(t, UpdateMember(m))
 	check("closer_id=(SELECT id FROM users WHERE logto_id='bind') FROM event WHERE number=1")
 	check("alias='Updated' AND avatar='/new.png' FROM users WHERE logto_id='bind'")
@@ -176,7 +180,7 @@ func TestIdentityMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, memberID)
 	require.Equal(t, client.UserID, clientID)
-	m.Profile = "New biography"
+	m.Bio = "New biography"
 	m.Visibility = "public"
 	m.Role = "member"
 	m.Alias, m.Avatar = "Edited", "/edited.png"
@@ -186,10 +190,12 @@ func TestIdentityMigration(t *testing.T) {
 	require.Equal(t, client.UserID, memberID)
 	require.Equal(t, client.UserID, clientID)
 
-	newMember := model.Member{MemberId: "1000000003", CreatedBy: "1000000003", Role: "member", LogtoId: "new", Alias: "New", Avatar: "/created.png"}
+	var newID string
+	require.NoError(t, db.Get(&newID, "SELECT account_for('new')"))
+	newMember := model.Member{UserID: newID, StudentID: "1000000003", CreatorID: memberID, Role: "member", LogtoId: "new", Alias: "New", Avatar: "/created.png"}
 	require.NoError(t, CreateMember(&newMember))
 	check("alias='New' AND avatar='/created.png' FROM users WHERE logto_id='new'")
-	check("creator_id=user_id FROM member_profile WHERE student_id='1000000003'")
+	check("creator_id=account_for('bind') FROM member_profile WHERE student_id='1000000003'")
 	_, err = db.Exec("UPDATE member_profile SET user_id=account_for('replacement') WHERE student_id='1000000003'")
 	require.Error(t, err)
 	check("user_id=(SELECT id FROM users WHERE logto_id='new') FROM member_profile WHERE student_id='1000000003'")
@@ -212,10 +218,10 @@ func TestIdentityMigration(t *testing.T) {
 	require.Equal(t, memberID, got.AssigneeID)
 	require.NotNil(t, got.Member)
 	require.Equal(t, "Edited", got.Member.Alias)
-	require.Equal(t, "New biography", got.Member.Profile)
+	require.Equal(t, "New biography", got.Member.Bio)
 	require.Equal(t, "/edited.png", got.Member.Avatar)
 	require.Len(t, got.Logs, 2)
 	require.Equal(t, clientID, got.Logs[0].ActorID)
 	require.Equal(t, memberID, got.Logs[1].ActorID)
-	check("actor_role='member' AND actor_id=member_uuid('1000000002') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
+	check("actor_role='member' AND actor_id=account_for('bind') FROM event_log ORDER BY event_log_id DESC LIMIT 1")
 }

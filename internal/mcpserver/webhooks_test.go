@@ -182,8 +182,8 @@ func TestWebhookLifecycle(t *testing.T) {
 	}
 	exec("UPDATE user_role SET role_id=2 WHERE user_id=account_for('alex'); UPDATE member_profile SET deleted_at=NULL,deleted_by=NULL,visibility='public' WHERE user_id=account_for('alex')")
 	exec(`INSERT INTO event(number,requester_id,model,assignee_id,problem,phone,gmt_create,gmt_modified)
- VALUES (100,account_for('alice'),'Laptop',member_uuid('1000000002'),'untrusted','5551234',now(),now());
- UPDATE event SET assignee_id=member_uuid('1000000001') WHERE number=100`)
+ VALUES (100,account_for('alice'),'Laptop',account_for('kim'),'untrusted','5551234',now(),now());
+ UPDATE event SET assignee_id=account_for('alex') WHERE number=100`)
 	p.Delivery.Secret = "whsec_" + base64.StdEncoding.EncodeToString(replacement)
 	p.TTL = new(int64(60000))
 	refreshed, err := h.subscribe(ctx, nil, p)
@@ -231,7 +231,7 @@ func TestWebhookLifecycle(t *testing.T) {
 		_, err = h.unsubscribe(ctx, nil, p)
 		require.NoError(t, err)
 	}
-	exec("UPDATE event SET assignee_id=member_uuid('1000000002') WHERE number=100")
+	exec("UPDATE event SET assignee_id=account_for('kim') WHERE number=100")
 	dispatch(false)
 	p.Cursor = &first.Cursor
 	p.Delivery.Secret = "whsec_" + base64.StdEncoding.EncodeToString(key)

@@ -41,29 +41,32 @@ func TestMCPPostgres(t *testing.T) {
  INSERT INTO user_role(user_id,role_id) VALUES (account_for('alex'),2),(account_for('kim'),4);
  INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('alice'),now(),now()),(account_for('bob'),now(),now());
  INSERT INTO event(number,requester_id,model,problem,assignee_id,phone,gmt_create,gmt_modified,status) VALUES
- (1,account_for('alice'),'Laptop','Screen',member_uuid('1000000001'),'5551234',now(),now(),'accepted'),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now(),'open');
+ (1,account_for('alice'),'Laptop','Screen',account_for('alex'),'5551234',now(),now(),'accepted'),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now(),'open');
  INSERT INTO event_log(event_log_id,event_id,description,gmt_create,action) SELECT 1,id,'private notes',now(),'create' FROM event WHERE number=1;`)
 	require.NoError(t, err)
 	t.Run("Home member display fields", func(t *testing.T) {
 		api := router.SetupRouter()
-		type display struct{ MemberID, Alias, Avatar string }
-		want := display{"1000000001", "Alex", "/alex.png"}
+		type display struct{ UserID, Alias, Avatar string }
+		want := display{"10000000-0000-4000-8000-000000000001", "Alex", "/alex.png"}
 		get := func(path string, target any) {
 			t.Helper()
 			res := httptest.NewRecorder()
 			api.ServeHTTP(res, httptest.NewRequest("GET", path, nil))
 			require.Equal(t, 200, res.Code, path)
+			require.NotContains(t, res.Body.String(), "1000000001")
+			require.NotContains(t, res.Body.String(), `"studentId"`)
+			require.NotContains(t, res.Body.String(), `"memberId"`)
 			require.NoError(t, json.Unmarshal(res.Body.Bytes(), target))
 		}
 		var members []display
 		get("/members", &members)
 		require.Contains(t, members, want)
 		var member display
-		get("/members/1000000001", &member)
+		get("/members/"+want.UserID, &member)
 		require.Equal(t, want, member)
-		var event struct{ Member display }
+		var event struct{ Assignee display }
 		get("/events/1", &event)
-		require.Equal(t, want, event.Member)
+		require.Equal(t, want, event.Assignee)
 	})
 	t.Run("Membership lifecycle", func(t *testing.T) { testMembershipLifecycle(t, db) })
 	t.Run("Home browser", testHome)

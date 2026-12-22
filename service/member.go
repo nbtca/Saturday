@@ -12,13 +12,13 @@ import (
 type MemberService struct{}
 
 func (service *MemberService) GetMemberById(id string) (model.Member, error) {
-	member, err := repo.GetMemberById(id)
+	member, err := repo.GetActiveMemberByUserID(id)
 	if err != nil {
 		return model.Member{}, err
 	}
 	if member == (model.Member{}) {
 		error := util.MakeServiceError(http.StatusUnprocessableEntity).SetMessage("Validation Failed").
-			AddDetailError("member", "memberId", "invalid memberId")
+			AddDetailError("member", "userID", "invalid userID")
 		return member, error
 	} else {
 		return member, nil
@@ -94,7 +94,7 @@ func (service *MemberService) CreateMember(member *model.Member) error {
 			SetMessage("Validation Failed").
 			AddDetailError("member", "role", "invalid role")
 	}
-	exist, err := repo.ExistMember(member.MemberId)
+	exist, err := repo.ExistMember(member.StudentID)
 	if err != nil {
 		return err
 	}
@@ -178,8 +178,8 @@ func (service *MemberService) ActivateMember(member model.Member) error {
 }
 
 // GetNotificationPreferences returns the notification preferences for a member
-func (service *MemberService) GetNotificationPreferences(memberId string) ([]model.NotificationPreferenceItem, error) {
-	member, err := repo.GetMemberById(memberId)
+func (service *MemberService) GetNotificationPreferences(userID string) ([]model.NotificationPreferenceItem, error) {
+	member, err := repo.GetActiveMemberByUserID(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -211,8 +211,8 @@ func (service *MemberService) GetNotificationPreferences(memberId string) ([]mod
 }
 
 // UpdateNotificationPreferences updates the notification preferences for a member
-func (service *MemberService) UpdateNotificationPreferences(memberId string, preferences model.NotificationPreferences) error {
-	exist, err := repo.ExistMember(memberId)
+func (service *MemberService) UpdateNotificationPreferences(userID string, preferences model.NotificationPreferences) error {
+	exist, err := repo.ExistMember(userID)
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func (service *MemberService) UpdateNotificationPreferences(memberId string, pre
 		return util.MakeServiceError(http.StatusNotFound).SetMessage("Member not found")
 	}
 
-	if err := repo.UpdateNotificationPreferences(memberId, preferences); err != nil {
+	if err := repo.UpdateNotificationPreferences(userID, preferences); err != nil {
 		return err
 	}
 	return nil

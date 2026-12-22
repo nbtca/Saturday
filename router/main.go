@@ -124,7 +124,7 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-public-member",
 		Method:      http.MethodGet,
-		Path:        "/members/{MemberId}",
+		Path:        "/members/{userId}",
 		Summary:     "Get a public member by id",
 		Tags:        []string{"Member", "Public"},
 	}, MemberRouterApp.GetPublicMemberById)
@@ -233,8 +233,8 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	huma.Register(api, huma.Operation{OperationID: "accept-invitation", Method: http.MethodPut, Path: "/member-invitations/accept", Tags: []string{"Member", "Private"}}, acceptInvitation)
 	huma.Register(api, huma.Operation{OperationID: "patch-member", Method: http.MethodPatch, Path: "/member", Tags: []string{"Member", "Private"}}, MemberRouterApp.Update)
 	// Member authenticated endpoints
-	huma.Register(api, huma.Operation{OperationID: "delete-membership", Method: http.MethodDelete, Path: "/members/{MemberId}", Tags: []string{"Member", "Admin"}}, deleteMembership)
-	huma.Register(api, huma.Operation{OperationID: "restore-membership", Method: http.MethodPost, Path: "/members/{MemberId}/restore", Tags: []string{"Member", "Admin"}}, restoreMembership)
+	huma.Register(api, huma.Operation{OperationID: "delete-membership", Method: http.MethodDelete, Path: "/members/{userId}", Tags: []string{"Member", "Admin"}}, deleteMembership)
+	huma.Register(api, huma.Operation{OperationID: "restore-membership", Method: http.MethodPost, Path: "/members/{userId}/restore", Tags: []string{"Member", "Admin"}}, restoreMembership)
 	huma.Register(api, huma.Operation{
 		OperationID: "activate-member",
 		Method:      http.MethodPatch,
@@ -373,26 +373,9 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	}, MemberRouterApp.Invite)
 
 	huma.Register(api, huma.Operation{
-		OperationID: "provision-repair-member",
-		Method:      http.MethodPut,
-		Path:        "/member-invitations/accept/{MemberId}",
-		Summary:     "Accept a repair team invitation",
-		Tags:        []string{"Member", "Private"},
-	}, MemberRouterApp.Provision)
-
-	// Admin authenticated endpoints
-	huma.Register(api, huma.Operation{
-		OperationID: "create-members",
-		Method:      http.MethodPost,
-		Path:        "/members",
-		Summary:     "Create multiple members",
-		Tags:        []string{"Member", "Admin"},
-	}, MemberRouterApp.CreateMany)
-
-	huma.Register(api, huma.Operation{
 		OperationID: "create-member",
 		Method:      http.MethodPost,
-		Path:        "/members/{MemberId}",
+		Path:        "/members",
 		Summary:     "Create member",
 		Tags:        []string{"Member", "Admin"},
 	}, MemberRouterApp.Create)
@@ -408,7 +391,7 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	huma.Register(api, huma.Operation{
 		OperationID: "update-member-basic",
 		Method:      http.MethodPatch,
-		Path:        "/members/{MemberId}",
+		Path:        "/members/{userId}",
 		Summary:     "Update member basic info",
 		Tags:        []string{"Member", "Admin"},
 	}, MemberRouterApp.UpdateBasic)

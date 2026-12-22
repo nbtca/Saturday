@@ -21,7 +21,7 @@ type Event struct {
 	ContactPreference string        `json:"-" db:"contact_preference" `
 	Problem           string        `json:"problem" db:"problem"`
 	AssigneeID        string        `json:"-" db:"assignee_id"`
-	Member            *PublicMember `json:"member" db:"-"`
+	Member            *PublicMember `json:"assignee" db:"-"`
 	CloserID          string        `json:"-" db:"closer_id"`
 	ClosedByMember    *PublicMember `json:"closedBy" db:"-"`
 	Status            string        `json:"status"`
@@ -74,7 +74,6 @@ type PublicEvent struct {
 	EventId           int64         `json:"eventId" db:"-"` // Legacy alias of Number.
 	Model             string        `json:"model"`
 	Problem           string        `json:"problem" db:"event_description"`
-	Member            *PublicMember `json:"member"`
 	ClosedByMember    *PublicMember `json:"closedBy"`
 	Status            string        `json:"status"`
 	Logs              []EventLog    `json:"logs"`
@@ -96,7 +95,6 @@ func CreatePublicEvent(e Event) PublicEvent {
 		EventId:           e.EventId,
 		Model:             e.Model,
 		Problem:           e.Problem,
-		Member:            e.Member,
 		ClosedByMember:    e.ClosedByMember,
 		Status:            e.Status,
 		Logs:              logs,
@@ -123,7 +121,7 @@ type EventActionNotifyResponse struct {
 
 type EventExported struct {
 	EventId                int64
-	MemberId               string
+	UserID                 string
 	MemberName             string
 	MemberSection          string
 	MemberPhone            string
@@ -131,13 +129,13 @@ type EventExported struct {
 	EventDescription       string
 	EventGithubIssueNumber int
 	EventStatus            string
-	ClosedByMemberId       string
+	ClosedByUserID         string
 	CreatedAt              string
 	ClosedAt               string
 }
 
 type EventExportedGroupedByMember struct {
-	MemberId      string
+	UserID        string
 	MemberName    string
 	MemberSection string
 	MemberPhone   string

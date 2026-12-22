@@ -26,9 +26,9 @@ func directoryViewer(ctx context.Context) model.Identity {
 }
 
 func (MemberRouter) GetPublicMemberById(ctx context.Context, input *struct {
-	MemberId string `path:"MemberId" maxLength:"36" doc:"User UUID or legacy student number"`
+	UserID string `path:"userId" format:"uuid"`
 }) (*util.CommonResponse[model.PublicMember], error) {
-	member, err := service.MemberServiceApp.GetPublicMemberById(input.MemberId, directoryViewer(ctx))
+	member, err := service.MemberServiceApp.GetPublicMemberById(input.UserID, directoryViewer(ctx))
 	if err != nil {
 		return nil, huma.NewError(http.StatusUnprocessableEntity, err.Error())
 	}
@@ -79,14 +79,9 @@ func (MemberRouter) CreateTokenViaLogtoToken(c context.Context, input *struct {
 	if user.Id == "" {
 		return nil, huma.Error422UnprocessableEntity("Invalid token: id missing")
 	}
-	memberId, err := repo.GetMemberIdByLogtoId(user.Id)
-	if err != nil || !memberId.Valid {
-		return nil, huma.Error422UnprocessableEntity("Invalid token: member not found")
-	}
-
-	member, err := service.MemberServiceApp.GetMemberById(memberId.String)
-	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
+	member, err := repo.GetMemberByLogtoId(user.Id)
+	if err != nil || member.UserID == "" {
+		return nil, huma.Error403Forbidden("member unavailable")
 	}
 	logto_roles, err := service.LogtoServiceApp.FetchUserRole(user.Id)
 	if err != nil {
@@ -132,76 +127,13 @@ func (MemberRouter) Create(ctx context.Context, input *CreateMemberInput) (*util
 		return nil, err
 	}
 	member := &model.Member{
-		MemberId:  input.MemberId,
-		Alias:     input.Body.Alias,
-		Name:      input.Body.Name,
-		Section:   input.Body.Section,
-		Avatar:    input.Body.Avatar,
-		Profile:   input.Body.Profile,
-		QQ:        input.Body.QQ,
-		Phone:     input.Body.Phone,
-		Role:      input.Body.Role,
-		CreatedBy: auth.Member.(model.Member).MemberId,
+		UserID: input.Body.UserID, StudentID: input.Body.StudentID, Name: input.Body.Name, Section: input.Body.Section, Role: input.Body.Role, CreatorID: auth.ID,
 	}
 	err = service.MemberServiceApp.CreateMember(member)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 	return util.MakeCommonResponse(*member), nil
-}
-
-func (MemberRouter) CreateWithLogto(c context.Context, input *struct {
-	MemberId string `path:"MemberId" maxLength:"10" example:"2333333333" doc:"Member Id"`
-	LogtoId  string `json:"logtoId" doc:"Logto Id"`
-	Name     string `json:"name" minLength:"2" maxLength:"4" doc:"Name"`
-	Section  string `json:"section"`
-	Alias    string `json:"alias" maxLength:"20"`
-	Avatar   string `json:"avatar" maxLength:"255"`
-	Profile  string `json:"profile" maxLength:"1000"`
-	Phone    string `json:"phone"`
-	QQ       string `json:"qq" minLength:"5" maxLength:"20"`
-	Auth     string `header:"Authorization"`
-}) (*util.CommonResponse[model.Member], error) {
-	user, err := service.LogtoServiceApp.FetchUserByToken(input.Auth)
-	if err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
-	}
-	if user.Id == "" {
-		return nil, huma.Error422UnprocessableEntity("Invalid token: id missing")
-	}
-
-	member := &model.Member{
-		MemberId:  input.MemberId,
-		Alias:     input.Alias,
-		Name:      input.Name,
-		Section:   input.Section,
-		Avatar:    input.Avatar,
-		Profile:   input.Profile,
-		QQ:        input.QQ,
-		Phone:     input.Phone,
-		Role:      "member",
-		CreatedBy: input.MemberId,
-		LogtoId:   user.Id,
-	}
-	if gh, ok := user.Identities["github"]; ok {
-		member.GithubId = gh.UserId
-	}
-
-	if err = service.MemberServiceApp.CreateMember(member); err != nil {
-		return nil, huma.Error422UnprocessableEntity(err.Error())
-	}
-
-	return util.MakeCommonResponse(*member), nil
-
-}
-
-func (MemberRouter) CreateMany(ctx context.Context, input *CreateManyMembersInput) (*util.CommonResponse[[]model.Member], error) {
-	_, err := middleware.AuthenticateUser(input.Authorization, "admin")
-	if err != nil {
-		return nil, err
-	}
-	//TODO not implemented
-	return nil, huma.Error501NotImplemented("CreateMany not implemented")
 }
 
 func (MemberRouter) Activate(ctx context.Context, input *ActivateMemberInput) (*util.CommonResponse[model.Member], error) {
@@ -222,8 +154,8 @@ func (MemberRouter) Activate(ctx context.Context, input *ActivateMemberInput) (*
 	if input.Body.QQ != "" {
 		member.QQ = input.Body.QQ
 	}
-	if input.Body.Profile != "" {
-		member.Profile = input.Body.Profile
+	if input.Body.Bio != "" {
+		member.Bio = input.Body.Bio
 	}
 	err = service.MemberServiceApp.ActivateMember(member)
 	if err != nil {
@@ -244,20 +176,11 @@ func (MemberRouter) Update(ctx context.Context, input *UpdateMemberInput) (*util
 	if input.Body.Visibility != "" {
 		member.Visibility = input.Body.Visibility
 	}
-	if input.Body.Alias != "" {
-		member.Alias = input.Body.Alias
+	if input.Body.Phone != nil {
+		member.Phone = *input.Body.Phone
 	}
-	if input.Body.Phone != "" {
-		member.Phone = input.Body.Phone
-	}
-	if input.Body.QQ != "" {
-		member.QQ = input.Body.QQ
-	}
-	if input.Body.Avatar != "" {
-		member.Avatar = input.Body.Avatar
-	}
-	if input.Body.Profile != "" {
-		member.Profile = input.Body.Profile
+	if input.Body.QQ != nil {
+		member.QQ = *input.Body.QQ
 	}
 	err = service.MemberServiceApp.UpdateMember(member)
 	if err != nil {
@@ -271,7 +194,7 @@ func (MemberRouter) UpdateBasic(ctx context.Context, input *UpdateMemberBasicInp
 	if err != nil {
 		return nil, err
 	}
-	member, err := service.MemberServiceApp.GetMemberById(input.MemberId)
+	member, err := service.MemberServiceApp.GetMemberById(input.UserID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -280,6 +203,9 @@ func (MemberRouter) UpdateBasic(ctx context.Context, input *UpdateMemberBasicInp
 	}
 	if input.Body.Section != "" {
 		member.Section = input.Body.Section
+	}
+	if input.Body.JoinYear != nil {
+		member.JoinYear = input.Body.JoinYear
 	}
 	if input.Body.Role != "" {
 		member.Role = input.Body.Role
@@ -313,7 +239,7 @@ func (MemberRouter) GetNotificationPreferences(ctx context.Context, input *GetMe
 	if err != nil {
 		return nil, err
 	}
-	preferences, err := service.MemberServiceApp.GetNotificationPreferences(auth.Member.(model.Member).MemberId)
+	preferences, err := service.MemberServiceApp.GetNotificationPreferences(auth.ID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -339,7 +265,7 @@ func (MemberRouter) UpdateNotificationPreferences(ctx context.Context, input *Up
 		}
 	}
 
-	err = service.MemberServiceApp.UpdateNotificationPreferences(auth.Member.(model.Member).MemberId, prefs)
+	err = service.MemberServiceApp.UpdateNotificationPreferences(auth.ID, prefs)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -350,7 +276,7 @@ var MemberRouterApp = new(MemberRouter)
 
 type MembershipStateInput struct {
 	AdminAuthInput
-	UserID string `path:"MemberId" format:"uuid"`
+	UserID string `path:"userId" format:"uuid"`
 }
 
 func changeMembership(ctx context.Context, input *MembershipStateInput, deleted bool) (*struct{}, error) {

@@ -23,10 +23,10 @@ func SendInvitation(ctx context.Context, email, token, actor string, send func()
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO repair_invitation(email,token_hash,invited_by,inviter_id,expires_at)
- VALUES ($1,$2,$3,(SELECT user_id FROM member_profile WHERE student_id::text=$3),now()+interval '72 hours') ON CONFLICT(email) DO UPDATE SET
- token_hash=excluded.token_hash, invited_by=excluded.invited_by, expires_at=excluded.expires_at,
- inviter_id=excluded.inviter_id, accepted_subject=NULL, accepted_member=NULL, accepted_user_id=NULL`, strings.ToLower(email), invitationHash(token), actor)
+	_, err = tx.ExecContext(ctx, `INSERT INTO repair_invitation(email,token_hash,inviter_id,expires_at)
+ VALUES ($1,$2,$3,now()+interval '72 hours') ON CONFLICT(email) DO UPDATE SET
+ token_hash=excluded.token_hash, expires_at=excluded.expires_at,
+ inviter_id=excluded.inviter_id, accepted_user_id=NULL`, strings.ToLower(email), invitationHash(token), actor)
 	if err != nil {
 		return err
 	}
@@ -43,17 +43,21 @@ func AcceptInvitation(ctx context.Context, token, email, subject, member string,
 		return err
 	}
 	defer tx.Rollback()
-	var actor, acceptedSubject, acceptedMember string
-	err = tx.QueryRowContext(ctx, `SELECT invited_by,coalesce(accepted_subject,''),coalesce(accepted_member,'')
- FROM repair_invitation WHERE token_hash=$1 AND email=$2 AND expires_at>now() FOR UPDATE`, invitationHash(token), strings.ToLower(email)).Scan(&actor, &acceptedSubject, &acceptedMember)
+	var actor string
+	var accepted, matches bool
+	err = tx.QueryRowContext(ctx, `SELECT inviter_id,accepted_user_id IS NOT NULL,
+ EXISTS(SELECT FROM member_profile p JOIN users u ON u.id=p.user_id
+ WHERE p.user_id=i.accepted_user_id AND u.logto_id=$3 AND p.student_id::text=$4)
+ FROM repair_invitation i WHERE token_hash=$1 AND email=$2 AND expires_at>now() FOR UPDATE`,
+		invitationHash(token), strings.ToLower(email), subject, member).Scan(&actor, &accepted, &matches)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrInvitation
 	}
 	if err != nil {
 		return err
 	}
-	if acceptedSubject != "" {
-		if acceptedSubject != subject || acceptedMember != member {
+	if accepted {
+		if !matches {
 			return ErrInvitation
 		}
 		return nil
@@ -61,9 +65,13 @@ func AcceptInvitation(ctx context.Context, token, email, subject, member string,
 	if err = provision(actor); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE repair_invitation SET accepted_subject=$1,accepted_member=$2,
- accepted_user_id=(SELECT p.user_id FROM member_profile p JOIN users u ON u.id=p.user_id
- WHERE p.student_id::text=$2 AND u.logto_id=$1) WHERE token_hash=$3`, subject, member, invitationHash(token))
+	err = tx.QueryRowContext(ctx, `UPDATE repair_invitation i SET accepted_user_id=p.user_id
+ FROM member_profile p JOIN users u ON u.id=p.user_id
+ WHERE p.student_id::text=$2 AND u.logto_id=$1 AND i.token_hash=$3 AND p.deleted_at IS NULL
+ RETURNING true`, subject, member, invitationHash(token)).Scan(&accepted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvitation
+	}
 	if err != nil {
 		return err
 	}

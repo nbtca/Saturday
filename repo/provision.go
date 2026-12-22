@@ -22,15 +22,16 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		return err
 	}
 	var rows []struct {
-		ID      string `db:"member_id"`
+		ID      string `db:"student_id"`
+		UserID  string `db:"user_id"`
 		LogtoID string `db:"logto_id"`
 		Name    string
 		Section string
 		Role    string
 	}
-	err = tx.SelectContext(ctx, &rows, `SELECT member_id, coalesce(logto_id,'') AS logto_id,
+	err = tx.SelectContext(ctx, &rows, `SELECT user_id,student_id, coalesce(logto_id,'') AS logto_id,
 		coalesce(name,'') AS name, coalesce(section,'') AS section, CASE WHEN deleted_at IS NULL THEN role ELSE 'deleted' END AS role
-		FROM member_view WHERE member_id=$1 OR logto_id=$2`, m.MemberId, m.LogtoId)
+		FROM member_view WHERE student_id=$1 OR logto_id=$2`, m.StudentID, m.LogtoId)
 	if err != nil {
 		return err
 	}
@@ -39,9 +40,9 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		role = "member"
 	}
 	if len(rows) == 0 {
-		_, err = tx.ExecContext(ctx, `INSERT INTO member_profile (student_id, user_id, name, section,
-			created_by, gmt_create, gmt_modified) VALUES ($1,account_for($2),$3,$4,$5,now(),now())`,
-			m.MemberId, m.LogtoId, m.Name, m.Section, m.CreatedBy)
+		err = tx.QueryRowContext(ctx, `INSERT INTO member_profile (student_id, user_id, name, section,
+			creator_id, gmt_create, gmt_modified) VALUES ($1,account_for($2),$3,$4,nullif($5,'')::uuid,now(),now()) RETURNING user_id`,
+			m.StudentID, m.LogtoId, m.Name, m.Section, m.CreatorID).Scan(&m.UserID)
 		if err != nil {
 			return err
 		}
@@ -50,7 +51,8 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		}
 	} else {
 		r := rows[0]
-		if len(rows) != 1 || r.ID != m.MemberId || r.LogtoID != m.LogtoId ||
+		m.UserID = r.UserID
+		if len(rows) != 1 || r.ID != m.StudentID || r.LogtoID != m.LogtoId ||
 			r.Name != m.Name || r.Section != m.Section || (r.Role != "member" && r.Role != "member_inactive") {
 			return ErrMemberConflict
 		}
@@ -59,7 +61,7 @@ func ProvisionMember(ctx context.Context, m model.Member, active bool) error {
 		}
 	}
 	if len(rows) == 0 || rows[0].Role != role {
-		if err := SetMemberRole(m.MemberId, role, tx); err != nil {
+		if err := SetMemberRole(m.UserID, role, tx); err != nil {
 			return err
 		}
 	}

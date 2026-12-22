@@ -22,19 +22,23 @@ func TestInvitationResendAndAcceptance(t *testing.T) {
 	ctx := context.Background()
 	send := func() error { return nil }
 	failure := errors.New("temporary failure")
+	var admin string
+	if err := db.Get(&admin, "SELECT id FROM users WHERE logto_id='shared'"); err != nil {
+		t.Fatal(err)
+	}
 	issue := func(token string, deliver func() error) error {
-		return SendInvitation(ctx, email, token, "admin", deliver)
+		return SendInvitation(ctx, email, token, admin, deliver)
 	}
 	var calls int
 	complete := func(actor string) error {
-		if actor != "admin" {
+		if actor != admin {
 			t.Fatal(actor)
 		}
 		calls++
 		return nil
 	}
 	accept := func(token string, provision func(string) error) error {
-		return AcceptInvitation(ctx, token, email, "subject", "9900000002", provision)
+		return AcceptInvitation(ctx, token, email, "shared", "1000000001", provision)
 	}
 	if err := issue("first", send); err != nil {
 		t.Fatal(err)

@@ -181,10 +181,10 @@ func testRepairTransitions(t *testing.T, f *fixture, db *sql.DB) {
 	const status = "repair.status_changed"
 	start := poll(assigned, nil, object{})["cursor"]
 	_, err := db.Exec(`
- UPDATE event SET assignee_id=member_uuid('1000000001') WHERE number=8;
- UPDATE event SET assignee_id=member_uuid('1000000001') WHERE number=8;
- UPDATE event SET assignee_id=member_uuid('1000000002') WHERE number=8;
- UPDATE event SET assignee_id=member_uuid('') WHERE number=8;
+ UPDATE event SET assignee_id=account_for('alex') WHERE number=8;
+ UPDATE event SET assignee_id=account_for('alex') WHERE number=8;
+ UPDATE event SET assignee_id=account_for('kim') WHERE number=8;
+ UPDATE event SET assignee_id=NULL WHERE number=8;
  UPDATE event SET status='accepted' WHERE number=8;
  UPDATE event SET status='accepted' WHERE number=8;`)
 	require.NoError(t, err)

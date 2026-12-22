@@ -31,6 +31,7 @@ SQL
 TEST_DB_DATASOURCE="$MCP_TEST_DB" go test -count=1 -timeout=60s ./repo -run '^Test(EventIdentityAndVisibility|CreateEventPhotosChecksCapacityUnderLock)$'
 
 # Exercise both directions against populated tables before discarding the database.
+run_sql < migrations/000025_membership_identity.down.sql
 # This database started at latest, so every client is new since the upgrade.
 { echo 'CREATE TEMP TABLE client_rollback(user_id uuid PRIMARY KEY,client_id bigint UNIQUE NOT NULL);'
   cat migrations/000024_client_identity.down.sql

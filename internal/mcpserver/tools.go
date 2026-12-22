@@ -89,8 +89,8 @@ type detail struct {
 
 func summary(e model.PublicEvent) event {
 	var assignee string
-	if e.Member != nil {
-		assignee = e.Member.UserID
+	if e.Assignee != nil {
+		assignee = e.Assignee.UserID
 	}
 	return event{ID: e.EventId, Model: e.Model, Problem: e.Problem, Status: e.Status, AssigneeID: strings.TrimSpace(assignee), Updated: e.GmtModified}
 }

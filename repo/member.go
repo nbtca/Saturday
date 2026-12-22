@@ -3,6 +3,8 @@ package repo
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 
 	"github.com/nbtca/saturday/model"
 	"github.com/nbtca/saturday/util"
@@ -12,8 +14,8 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-var memberFields = []string{"member_id", "alias", "name", "section", "role", "profile",
-	"phone", "qq", "avatar", "created_by", "gmt_create", "gmt_modified", "user_id", "visibility", "join_year", "deleted_at"}
+var memberFields = []string{"student_id", "alias", "name", "section", "role", "bio",
+	"phone", "qq", "avatar", "creator_id", "gmt_create", "gmt_modified", "user_id", "visibility", "join_year", "deleted_at"}
 
 func getMemberStatement() squirrel.SelectBuilder {
 	return sq.Select(memberFields...).Columns("logto_id", "github_id", "notification_preferences").From("member_view")
@@ -21,7 +23,7 @@ func getMemberStatement() squirrel.SelectBuilder {
 
 func ExistMember(id string) (bool, error) {
 	var count int
-	sql, args, _ := sq.Select("count(*) as count").From("member_view").Where(squirrel.Eq{"member_id": id}).ToSql()
+	sql, args, _ := sq.Select("count(*) as count").From("member_view").Where(squirrel.Eq{"student_id": id}).ToSql()
 	err := db.Get(&count, sql, args...)
 	if err != nil {
 		return false, err
@@ -45,28 +47,6 @@ func GetActiveMemberByUserID(id string) (model.Member, error) {
 	var member model.Member
 	err = db.Get(&member, query, args...)
 	return member, err
-}
-
-func GetMemberById(id string) (model.Member, error) {
-	statement, args, _ := getMemberStatement().Where(squirrel.Eq{"member_id": id}).Where("deleted_at IS NULL").ToSql()
-	member := model.Member{}
-	if err := db.Get(&member, statement, args...); err != nil {
-		if err == sql.ErrNoRows {
-			return model.Member{}, nil
-		}
-		return model.Member{}, err
-	}
-	return member, nil
-}
-
-func GetMemberIdByLogtoId(logtoId string) (sql.NullString, error) {
-	var memberId sql.NullString
-	s, args, _ := sq.Select("member_id").From("member_view").Where("deleted_at IS NULL").Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
-	err := db.Get(&memberId, s, args...)
-	if err != nil {
-		return sql.NullString{}, err
-	}
-	return memberId, nil
 }
 
 func GetMemberByLogtoId(logtoId string) (model.Member, error) {
@@ -100,11 +80,10 @@ func GetMembers(offset uint64, limit uint64) ([]model.Member, error) {
 func SearchMembers(offset, limit uint64, alias, id string, viewer model.Identity) ([]model.Member, error) {
 	stat := directoryStatement(getMemberStatement(), viewer)
 	if id != "" {
-		if IsUserID(id) {
-			stat = stat.Where("user_id=?", id)
-		} else {
-			stat = stat.Where("member_id=?", id)
+		if !IsUserID(id) {
+			return nil, sql.ErrNoRows
 		}
+		stat = stat.Where("user_id=?", id)
 	}
 	return readMembers(stat, offset, limit, alias)
 }
@@ -125,7 +104,7 @@ func readMembers(stat squirrel.SelectBuilder, offset, limit uint64, alias string
 	if alias != "" {
 		stat = stat.Where("strpos(lower(alias),lower(?))>0", alias)
 	}
-	sql, args, _ := stat.OrderBy("member_id").Offset(offset).Limit(limit).ToSql()
+	sql, args, _ := stat.OrderBy("user_id").Offset(offset).Limit(limit).ToSql()
 	members := []model.Member{}
 	if err := db.Select(&members, sql, args...); err != nil {
 		return []model.Member{}, err
@@ -140,8 +119,8 @@ func seedUserDisplay(ctx context.Context, tx *sqlx.Tx, m model.Member) error {
 		SET alias = coalesce(nullif(u.alias,''), $2),
 		    avatar = coalesce(nullif(u.avatar,''), $3),
 		    bio = coalesce(nullif(u.bio,''), $4)
-		FROM member_profile p WHERE p.user_id=u.id AND p.student_id=$1`,
-		m.MemberId, m.Alias, m.Avatar, m.Profile)
+		FROM member_profile p WHERE p.user_id=u.id AND p.user_id=$1`,
+		m.UserID, m.Alias, m.Avatar, m.Bio)
 	return err
 }
 
@@ -150,55 +129,52 @@ func CreateMember(member *model.Member) error {
 	member.GmtModified = util.GetDate()
 	sqlMember, argsMember, _ := sq.Insert("member_profile").Columns(
 		"student_id", "user_id", "name", "section",
-		"phone", "qq", "created_by", "gmt_create", "gmt_modified").Values(
-		member.MemberId, squirrel.Expr("account_for(?)", member.LogtoId), member.Name, member.Section,
-		member.Phone, member.QQ, member.CreatedBy,
-		member.GmtCreate, member.GmtModified).ToSql()
+		"phone", "qq", "creator_id", "gmt_create", "gmt_modified").Values(
+		member.StudentID, member.UserID, member.Name, member.Section,
+		member.Phone, member.QQ, member.CreatorID,
+		member.GmtCreate, member.GmtModified).Suffix("RETURNING user_id").ToSql()
 	conn, err := db.Beginx()
 	if err != nil {
 		return err
 	}
 	defer conn.Rollback()
-	if _, err = conn.Exec(sqlMember, argsMember...); err != nil {
+	if err = conn.QueryRow(sqlMember, argsMember...).Scan(&member.UserID); err != nil {
 		return err
 	}
 	if err = seedUserDisplay(context.Background(), conn, *member); err != nil {
 		return err
 	}
-	if err = SetMemberRole(member.MemberId, member.Role, conn); err != nil {
+	if err = SetMemberRole(member.UserID, member.Role, conn); err != nil {
 		return err
 	}
 	return conn.Commit()
 }
 
 func UpdateMember(member model.Member) error {
+	if member.StudentID != "" && strings.Contains(member.Alias+member.Avatar+member.Bio, member.StudentID) {
+		return errors.New("display fields cannot include the student number")
+	}
 	sql, args, _ := sq.Update("member_profile").
 		Set("github_id", member.GithubId).
 		Set("visibility", member.Visibility).
-		Set("name", member.Name).
+		Set("join_year", member.JoinYear).Set("name", member.Name).
 		Set("section", member.Section).
 		Set("phone", member.Phone).
 		Set("qq", member.QQ).
 		Set("gmt_modified", util.GetDate()).
-		Where(squirrel.Eq{"student_id": member.MemberId}).ToSql()
+		Where(squirrel.Eq{"user_id": member.UserID}).Where("deleted_at IS NULL").ToSql()
 	conn, err := db.Beginx()
 	if err != nil {
 		return err
 	}
 	defer conn.Rollback()
-	if _, err = conn.Exec("SELECT bind_member($1, $2)", member.MemberId, member.LogtoId); err != nil {
+	if err = conn.QueryRow(sql+" RETURNING user_id", args...).Scan(&member.UserID); err != nil {
 		return err
 	}
-	// Binding can move the profile onto an existing client account.
-	if _, err = conn.Exec(`UPDATE users u SET alias=$2, avatar=$3, bio=$4
-		FROM member_profile p WHERE p.user_id=u.id AND p.student_id=$1`,
-		member.MemberId, member.Alias, member.Avatar, member.Profile); err != nil {
+	if _, err = conn.Exec(`UPDATE users SET alias=$2,avatar=$3,bio=$4 WHERE id=$1`, member.UserID, member.Alias, member.Avatar, member.Bio); err != nil {
 		return err
 	}
-	if _, err = conn.Exec(sql, args...); err != nil {
-		return err
-	}
-	if err = SetMemberRole(member.MemberId, member.Role, conn); err != nil {
+	if err = SetMemberRole(member.UserID, member.Role, conn); err != nil {
 		return err
 	}
 	if err = conn.Commit(); err != nil {
@@ -208,7 +184,7 @@ func UpdateMember(member model.Member) error {
 }
 
 // UpdateNotificationPreferences updates the notification preferences for a member
-func UpdateNotificationPreferences(memberId string, preferences model.NotificationPreferences) error {
+func UpdateNotificationPreferences(userID string, preferences model.NotificationPreferences) error {
 	prefsJSON, err := preferences.Value()
 	if err != nil {
 		return err
@@ -217,7 +193,7 @@ func UpdateNotificationPreferences(memberId string, preferences model.Notificati
 	sql, args, _ := sq.Update("member_profile").
 		Set("notification_preferences", prefsJSON).
 		Set("gmt_modified", util.GetDate()).
-		Where(squirrel.Eq{"student_id": memberId}).ToSql()
+		Where(squirrel.Eq{"user_id": userID}).Where("deleted_at IS NULL").ToSql()
 
 	if _, err = db.Exec(sql, args...); err != nil {
 		return err

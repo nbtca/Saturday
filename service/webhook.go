@@ -144,7 +144,7 @@ func (gh *GithubWebHook) handleIssueCommentPayload(comment github.IssueCommentPa
 	if err != nil {
 		return err
 	}
-	if member.MemberId == "" {
+	if member.UserID == "" {
 		return util.MakeValidationError("member not found", nil)
 	}
 	util.Logger.Tracef("member found: %v", member)
@@ -308,7 +308,7 @@ func (l *LogtoWebHook) Handle(request *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if member.MemberId == "" {
+	if member.UserID == "" {
 		return util.MakeValidationError("member not found", nil)
 	}
 	member.Avatar = logtoUsersResponse.Avatar

@@ -10,7 +10,7 @@ import (
 // Base input types for common parameters
 
 type MemberPathInput struct {
-	MemberId string `path:"MemberId" maxLength:"10" example:"2333333333" doc:"Member ID"`
+	UserID string `path:"userId" format:"uuid"`
 }
 
 type EventPathInput struct {
@@ -55,13 +55,7 @@ type UpdateMemberAvatarInput struct {
 
 type CreateMemberInput struct {
 	AdminAuthInput
-	MemberPathInput
 	Body dto.CreateMemberRequest
-}
-
-type CreateManyMembersInput struct {
-	AdminAuthInput
-	Body []dto.CreateMemberRequest
 }
 
 type UpdateMemberBasicInput struct {

@@ -173,8 +173,8 @@ func GetEvents(f EventFilter) ([]model.Event, error) {
 	return getEvents(f)
 }
 
-func GetMemberEvents(f EventFilter, memberId string) ([]model.Event, error) {
-	return getEvents(f, squirrel.Eq{"e.assignee_id": memberId})
+func GetMemberEvents(f EventFilter, userID string) ([]model.Event, error) {
+	return getEvents(f, squirrel.Eq{"e.assignee_id": userID})
 }
 
 func GetClientEvents(f EventFilter, clientUserID string) ([]model.Event, error) {
@@ -193,8 +193,8 @@ func CountEvents(f EventFilter) (int64, error) {
 	return countEvents(f)
 }
 
-func CountMemberEvents(f EventFilter, memberId string) (int64, error) {
-	return countEvents(f, squirrel.Eq{"e.assignee_id": memberId})
+func CountMemberEvents(f EventFilter, userID string) (int64, error) {
+	return countEvents(f, squirrel.Eq{"e.assignee_id": userID})
 }
 
 func CountClientEvents(f EventFilter, clientUserID string) (int64, error) {

@@ -55,7 +55,7 @@ func (MemberRouter) Invite(ctx context.Context, in *InviteMemberInput) (*util.Co
 	message.SetHeader("To", email)
 	message.SetHeader("Subject", "NBTCA 维修队邀请")
 	message.SetBody("text/plain", "你已受邀加入 NBTCA 维修队。请在 72 小时内打开以下链接，使用收件邮箱登录，填写学号、姓名和专业班级后即可开通。\n\n"+page.String())
-	err = repo.SendInvitation(ctx, email, token, auth.Member.(model.Member).MemberId, func() error { return util.SendMail(message) })
+	err = repo.SendInvitation(ctx, email, token, auth.ID, func() error { return util.SendMail(message) })
 	if err != nil {
 		return nil, huma.Error502BadGateway("邀请发送失败，请稍后重试。")
 	}
@@ -73,25 +73,6 @@ type AcceptInvitationInput struct {
 }
 
 func acceptInvitation(ctx context.Context, in *AcceptInvitationInput) (*struct{}, error) {
-	var legacy ProvisionMemberInput
-	legacy.AuthenticatedInput = in.AuthenticatedInput
-	legacy.MemberId = in.Body.StudentID
-	legacy.Body.Invitation, legacy.Body.Name, legacy.Body.Section = in.Body.Invitation, in.Body.Name, in.Body.Section
-	_, err := MemberRouterApp.Provision(ctx, &legacy)
-	return nil, err
-}
-
-type ProvisionMemberInput struct {
-	AuthenticatedInput
-	MemberId string `path:"MemberId" pattern:"^[0-9]{10}$"`
-	Body     struct {
-		Invitation string `json:"invitation" pattern:"^[a-f0-9]{64}$"`
-		Name       string `json:"name" minLength:"1" maxLength:"20"`
-		Section    string `json:"section" minLength:"1" maxLength:"20"`
-	}
-}
-
-func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*util.CommonResponse[string], error) {
 	bearer, ok := strings.CutPrefix(in.Authorization, "Bearer ")
 	if !ok || bearer == "" {
 		return nil, huma.Error401Unauthorized("请先登录受邀账号。")
@@ -108,7 +89,7 @@ func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*u
 	if name == "" || section == "" {
 		return nil, huma.Error422UnprocessableEntity("请填写姓名和专业班级。")
 	}
-	err = repo.AcceptInvitation(ctx, in.Body.Invitation, info.Email, info.Sub, in.MemberId, func(actor string) error {
+	err = repo.AcceptInvitation(ctx, in.Body.Invitation, info.Email, info.Sub, in.Body.StudentID, func(actor string) error {
 		user, err := l.FindActiveUserByEmail(info.Email)
 		if err != nil {
 			return huma.Error502BadGateway("暂时无法核对账号，请重试。")
@@ -116,7 +97,7 @@ func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*u
 		if user == nil || user.Id != info.Sub {
 			return huma.Error403Forbidden("请核对登录账号及其主邮箱。")
 		}
-		return provisionRepairMember(ctx, in.MemberId, name, section, actor, user)
+		return provisionRepairMember(ctx, in.Body.StudentID, name, section, actor, user)
 	})
 	if errors.Is(err, repo.ErrInvitation) {
 		return nil, huma.Error403Forbidden("邀请已失效或邮箱不匹配，请核对登录账号或申请重新发送。")
@@ -128,10 +109,10 @@ func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*u
 		}
 		return nil, huma.Error500InternalServerError("无法保存开通结果，请重试。")
 	}
-	return util.MakeCommonResponse(in.MemberId), nil
+	return nil, nil
 }
 
-func provisionRepairMember(ctx context.Context, memberID, name, section, actor string, user *service.FetchLogtoUsersResponse) error {
+func provisionRepairMember(ctx context.Context, studentID, name, section, actor string, user *service.FetchLogtoUsersResponse) error {
 	l := service.LogtoServiceApp
 	roles, err := l.FetchUserRole(user.Id)
 	if err != nil {
@@ -142,10 +123,10 @@ func provisionRepairMember(ctx context.Context, memberID, name, section, actor s
 		return huma.Error409Conflict("This account is a repair administrator")
 	}
 	alias := user.UserName
-	if alias == "" || strings.Contains(alias, memberID) || len([]rune(alias)) > 50 {
+	if alias == "" || strings.Contains(alias, studentID) || len([]rune(alias)) > 50 {
 		alias = "Volunteer"
 	}
-	member := model.Member{MemberId: memberID, LogtoId: user.Id, Name: name, Section: section, Alias: alias, CreatedBy: actor}
+	member := model.Member{StudentID: studentID, LogtoId: user.Id, Name: name, Section: section, Alias: alias, CreatorID: actor}
 	save := func(active bool) error {
 		err := repo.ProvisionMember(ctx, member, active)
 		if errors.Is(err, repo.ErrMemberConflict) {
