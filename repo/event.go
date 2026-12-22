@@ -113,6 +113,8 @@ func getEvent(condition squirrel.Eq) (model.Event, error) {
 }
 
 type EventFilter struct {
+	AssigneeID   string
+	Viewer       model.Identity
 	Query        string
 	UpdatedSince string
 	Offset       uint64
@@ -131,6 +133,15 @@ func filterEvents(stat squirrel.SelectBuilder, f EventFilter, conditions ...squi
 	}
 	if len(f.Status) > 0 {
 		stat = stat.Where(squirrel.Eq{"e.status": f.Status})
+	}
+	if f.MemberId != "" || f.AssigneeID != "" {
+		// Apply the same visibility policy to totals as to directory results.
+		visible := directoryStatement(squirrel.Select("user_id").From("member_view"), f.Viewer)
+		keys, params, _ := visible.ToSql()
+		stat = stat.Where("e.assignee_id IN ("+keys+")", params...)
+	}
+	if f.AssigneeID != "" {
+		stat = stat.Where(squirrel.Eq{"e.assignee_id": f.AssigneeID})
 	}
 	if f.MemberId != "" {
 		stat = stat.Where(squirrel.Eq{"e.member_id": f.MemberId})

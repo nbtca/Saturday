@@ -62,6 +62,25 @@ func (MemberRouter) Invite(ctx context.Context, in *InviteMemberInput) (*util.Co
 	return util.MakeCommonResponse(email), nil
 }
 
+type AcceptInvitationInput struct {
+	AuthenticatedInput
+	Body struct {
+		StudentID  string `json:"studentId" pattern:"^[0-9]{10}$"`
+		Invitation string `json:"invitation" pattern:"^[a-f0-9]{64}$"`
+		Name       string `json:"name" minLength:"1" maxLength:"20"`
+		Section    string `json:"section" minLength:"1" maxLength:"20"`
+	}
+}
+
+func acceptInvitation(ctx context.Context, in *AcceptInvitationInput) (*struct{}, error) {
+	var legacy ProvisionMemberInput
+	legacy.AuthenticatedInput = in.AuthenticatedInput
+	legacy.MemberId = in.Body.StudentID
+	legacy.Body.Invitation, legacy.Body.Name, legacy.Body.Section = in.Body.Invitation, in.Body.Name, in.Body.Section
+	_, err := MemberRouterApp.Provision(ctx, &legacy)
+	return nil, err
+}
+
 type ProvisionMemberInput struct {
 	AuthenticatedInput
 	MemberId string `path:"MemberId" pattern:"^[0-9]{10}$"`
@@ -147,13 +166,13 @@ func provisionRepairMember(ctx context.Context, memberID, name, section, actor s
 		// Another admin or a timed-out POST may already have applied the grant.
 		roles, verifyErr := l.FetchUserRole(user.Id)
 		if verifyErr != nil || service.MemberServiceApp.MapLogtoUserRole(roles) != "member" {
-			util.Logger.Warnf("Repair member grant pending: actor=%s member=%s error=%v", actor, member.MemberId, err)
+			util.Logger.Warn("Repair member grant pending")
 			return huma.Error502BadGateway("成员档案已保存，权限开通暂未完成，请稍后用相同资料重试。")
 		}
 		if err := save(true); err != nil {
 			return err
 		}
 	}
-	util.Logger.Infof("Repair member provisioned: actor=%s member=%s", actor, member.MemberId)
+	util.Logger.Info("Repair member provisioned")
 	return nil
 }

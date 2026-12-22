@@ -98,14 +98,7 @@ func GetMembers(offset uint64, limit uint64) ([]model.Member, error) {
 
 // Apply visibility before pagination and alias search, including direct lookups.
 func SearchMembers(offset, limit uint64, alias, id string, viewer model.Identity) ([]model.Member, error) {
-	stat := getMemberStatement().Where("deleted_at IS NULL AND role IN ('member','admin')")
-	switch viewer.Role {
-	case "admin":
-	case "member":
-		stat = stat.Where("(visibility IN ('public','members') OR user_id=?)", viewer.Id)
-	default:
-		stat = stat.Where("visibility='public'")
-	}
+	stat := directoryStatement(getMemberStatement(), viewer)
 	if id != "" {
 		if IsUserID(id) {
 			stat = stat.Where("user_id=?", id)
@@ -114,6 +107,18 @@ func SearchMembers(offset, limit uint64, alias, id string, viewer model.Identity
 		}
 	}
 	return readMembers(stat, offset, limit, alias)
+}
+
+func directoryStatement(stat squirrel.SelectBuilder, viewer model.Identity) squirrel.SelectBuilder {
+	stat = stat.Where("deleted_at IS NULL AND role IN ('member','admin')")
+	switch viewer.Role {
+	case "admin":
+	case "member":
+		stat = stat.Where("(visibility IN ('public','members') OR user_id=?)", viewer.Id)
+	default:
+		stat = stat.Where("visibility='public'")
+	}
+	return stat
 }
 
 func readMembers(stat squirrel.SelectBuilder, offset, limit uint64, alias string) ([]model.Member, error) {

@@ -12,7 +12,7 @@ type Member struct {
 	JoinYear                *int                    `json:"joinYear,omitempty" db:"join_year"`
 	DeletedAt               *time.Time              `json:"deletedAt,omitempty" db:"deleted_at"`
 	MemberId                string                  `json:"memberId" db:"member_id"`
-	LogtoId                 string                  `json:"logtoId" db:"logto_id"`
+	LogtoId                 string                  `json:"-" db:"logto_id"`
 	Alias                   string                  `json:"alias"`
 	Name                    string                  `json:"name" `
 	Section                 string                  `json:"section" `
@@ -21,8 +21,8 @@ type Member struct {
 	Phone                   string                  `json:"phone" `
 	QQ                      string                  `json:"qq" `
 	Avatar                  string                  `json:"avatar"`
-	CreatedBy               string                  `json:"createdBy" db:"created_by"`
-	GithubId                string                  `json:"githubId" db:"github_id"`
+	CreatedBy               string                  `json:"-" db:"created_by"`
+	GithubId                string                  `json:"-" db:"github_id"`
 	NotificationPreferences NotificationPreferences `json:"notificationPreferences" db:"notification_preferences"`
 	GmtCreate               string                  `json:"gmtCreate" db:"gmt_create"`
 	GmtModified             string                  `json:"gmtModified" db:"gmt_modified"`
@@ -79,8 +79,8 @@ type NullMember struct {
 	Phone       sql.NullString `json:"phone" `
 	QQ          sql.NullString `json:"qq" `
 	Avatar      sql.NullString `json:"avatar"`
-	GithubId    string         `json:"githubId" db:"github_id"`
-	CreatedBy   sql.NullString `json:"createdBy" db:"created_by"`
+	GithubId    string         `json:"-" db:"github_id"`
+	CreatedBy   sql.NullString `json:"-" db:"created_by"`
 	GmtCreate   sql.NullString `json:"gmtCreate" db:"gmt_create"`
 	GmtModified sql.NullString `json:"gmtModified" db:"gmt_modified"`
 }
@@ -131,7 +131,7 @@ type PublicMember struct {
 	Role        string `json:"role"`
 	Profile     string `json:"profile"`
 	Avatar      string `json:"avatar"`
-	CreatedBy   string `json:"createdBy" db:"created_by"`
+	CreatedBy   string `json:"-" db:"created_by"`
 	GmtCreate   string `json:"gmtCreate" db:"gmt_create"`
 	GmtModified string `json:"gmtModified" db:"gmt_modified"`
 }

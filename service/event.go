@@ -204,12 +204,12 @@ func (service EventService) GetClientEvents(f repo.EventFilter, clientUserID str
 	return repo.GetClientEvents(f, clientUserID)
 }
 
-func (service EventService) GetPublicEventById(id string) (model.PublicEvent, error) {
+func (service EventService) GetPublicEventById(id string, viewer model.Identity) (model.PublicEvent, error) {
 	event, err := service.GetEventByKey(id)
 	if err != nil {
 		return model.PublicEvent{}, err
 	}
-	return model.CreatePublicEvent(event), nil
+	return RepairSummary(event, viewer), nil
 }
 
 func (service EventService) GetPublicEvents(f repo.EventFilter) ([]model.PublicEvent, error) {
@@ -219,7 +219,7 @@ func (service EventService) GetPublicEvents(f repo.EventFilter) ([]model.PublicE
 	}
 	publicEvents := make([]model.PublicEvent, len(events))
 	for i, v := range events {
-		publicEvents[i] = model.CreatePublicEvent(v)
+		publicEvents[i] = RepairSummary(v, f.Viewer)
 	}
 	return publicEvents, nil
 }

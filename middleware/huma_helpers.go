@@ -61,7 +61,7 @@ func ClientUserID(auth *AuthContext) (string, error) {
 	if auth.User.UserInfo.Sub == "" {
 		return "", huma.Error401Unauthorized("missing subject")
 	}
-	client, err := service.ClientServiceApp.CreateClientByLogtoIdIfNotExists(auth.User.UserInfo.Sub)
+	client, err := service.ClientServiceApp.GetClientByLogtoId(auth.User.UserInfo.Sub)
 	return client.UserID, err
 }
 
@@ -92,4 +92,17 @@ func MustGetAuthContext(ctx context.Context) *AuthContext {
 func MustGetEventContext(ctx context.Context) struct{ Event model.Event } {
 	// This function is not used in the new approach
 	panic("MustGetEventContext should not be called in new Huma operations")
+}
+
+// EnsureClientUserID is reserved for first submission. Reading a ticket
+// must not create client participation for a volunteer.
+func EnsureClientUserID(auth *AuthContext) (string, error) {
+	if auth.IsLegacyJWT {
+		return ClientUserID(auth)
+	}
+	if auth.User.UserInfo.Sub == "" {
+		return "", huma.Error401Unauthorized("missing subject")
+	}
+	client, err := service.ClientServiceApp.CreateClientByLogtoIdIfNotExists(auth.User.UserInfo.Sub)
+	return client.UserID, err
 }

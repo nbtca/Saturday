@@ -22,7 +22,11 @@ type EventRouter struct {
 }
 
 func (EventRouter) GetPublicEventById(c context.Context, input *EventPathInput) (*util.CommonResponse[model.PublicEvent], error) {
-	event, err := service.EventServiceApp.GetPublicEventById(input.EventId)
+	viewer, err := repairViewer(c)
+	if err != nil {
+		return nil, err
+	}
+	event, err := service.EventServiceApp.GetPublicEventById(input.EventId, viewer)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -31,11 +35,20 @@ func (EventRouter) GetPublicEventById(c context.Context, input *EventPathInput) 
 
 func (EventRouter) GetPublicEventByPage(c context.Context, input *struct {
 	dto.PageRequest
-	Status   []string `query:"status"`
-	Order    string   `query:"order" default:"ASC"`
-	MemberId string   `query:"memberId" maxLength:"10" doc:"Only events assigned to this member"`
+	Status     []string `query:"status"`
+	Order      string   `query:"order" default:"ASC"`
+	AssigneeID string   `query:"assigneeId" format:"uuid"`
+	MemberId   string   `query:"memberId" maxLength:"10" doc:"Only events assigned to this member"`
 }) (*util.CommonResponse[[]model.PublicEvent], error) {
+	viewer, err := repairViewer(c)
+	if err != nil {
+		return nil, err
+	}
+	if input.AssigneeID != "" && !repo.IsUserID(input.AssigneeID) {
+		return nil, huma.Error422UnprocessableEntity("invalid assignee")
+	}
 	filter := repo.EventFilter{
+		Viewer: viewer, AssigneeID: input.AssigneeID,
 		Offset:   input.Offset,
 		Limit:    input.Limit,
 		Status:   input.Status,
@@ -365,6 +378,9 @@ func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClient
 	if err != nil {
 		return nil, err
 	}
+	if clientUserID == "" {
+		return util.MakePaginatedResponse([]model.Event{}, 0, input.Offset, input.Limit), nil
+	}
 	var status []string
 	if input.Status != "" {
 		status = []string{input.Status}
@@ -388,7 +404,7 @@ func (EventRouter) Create(ctx context.Context, input *CreateClientEventInput) (*
 		return nil, err
 	}
 
-	clientUserID, err := middleware.ClientUserID(auth)
+	clientUserID, err := middleware.EnsureClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
@@ -506,4 +522,40 @@ func changeEventVisibility(input *EventVisibilityInput, deleted bool) (*struct{}
 		return nil, huma.Error500InternalServerError("could not change event visibility")
 	}
 	return &struct{}{}, nil
+}
+
+func repairViewer(ctx context.Context) (model.Identity, error) {
+	auth := middleware.GetAuthContext(ctx)
+	if auth == nil {
+		return model.Identity{}, nil
+	}
+	v := middleware.CreateIdentityFromAuth(auth)
+	if auth.IsLegacyJWT {
+		if auth.Role == "client" {
+			v.ClientUserID = auth.ID
+			v.Id = ""
+		}
+	} else {
+		_, id, err := repo.FindAccountLinks(auth.User.UserInfo.Sub)
+		if err != nil {
+			return model.Identity{}, huma.Error503ServiceUnavailable("account unavailable")
+		}
+		v.ClientUserID = id
+	}
+	return v, nil
+}
+
+func repairContact(ctx context.Context, in *GetEventByIdInput) (*util.CommonResponse[service.RepairContact], error) {
+	v, err := repairViewer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if v.Id == "" && v.ClientUserID == "" {
+		return nil, huma.Error401Unauthorized("sign in required")
+	}
+	e, err := repo.GetEventByKey(in.EventId)
+	if err != nil || !(v.ClientUserID != "" && v.ClientUserID == e.RequesterID || service.CanContactAssignee(e, v)) {
+		return nil, huma.Error404NotFound("contact unavailable")
+	}
+	return util.MakeCommonResponse(service.PreferredContact(e)), nil
 }

@@ -16,9 +16,9 @@ type Event struct {
 	GithubIssueId     sql.NullInt64 `json:"githubIssueId" db:"github_issue_id"`
 	GithubIssueNumber sql.NullInt64 `json:"githubIssueNumber" db:"github_issue_number"`
 	Model             string        `json:"model"`
-	Phone             string        `json:"phone"`
-	QQ                string        `json:"qq"`
-	ContactPreference string        `json:"contactPreference" db:"contact_preference" `
+	Phone             string        `json:"-"`
+	QQ                string        `json:"-"`
+	ContactPreference string        `json:"-" db:"contact_preference" `
 	Problem           string        `json:"problem" db:"problem"`
 	AssigneeID        string        `json:"-" db:"assignee_id"`
 	Member            *PublicMember `json:"member" db:"-"`
@@ -48,7 +48,7 @@ type EventLog struct {
 	Actor       Identity `json:"-" db:"-"`
 	EventLogId  int64    `json:"logId" db:"event_log_id"`
 	EventId     int64    `json:"-" db:"-"`
-	Description string   `json:"description"`
+	Description string   `json:"description,omitempty"`
 	ActorID     string   `json:"-" db:"actor_id"`
 	Action      string   `json:"action"`
 	GmtCreate   string   `json:"gmtCreate" db:"gmt_create"`
@@ -64,6 +64,10 @@ type EventPhoto struct {
 }
 
 type PublicEvent struct {
+	IsAssignee        bool          `json:"isAssignee"`
+	IsOwner           bool          `json:"isOwner"`
+	AvailableActions  []string      `json:"availableActions"`
+	Assignee          *PublicMember `json:"assignee"`
 	ID                string        `json:"id" db:"id" format:"uuid"`
 	Number            int64         `json:"number" db:"number"`
 	EventId           int64         `json:"eventId" db:"-"` // Legacy alias of Number.
@@ -81,7 +85,11 @@ type PublicEvent struct {
 }
 
 func CreatePublicEvent(e Event) PublicEvent {
-	return PublicEvent{
+	logs := make([]EventLog, len(e.Logs))
+	for i, log := range e.Logs {
+		logs[i] = EventLog{EventLogId: log.EventLogId, Action: log.Action, GmtCreate: log.GmtCreate}
+	}
+	return PublicEvent{Assignee: e.Member,
 		ID:                e.ID,
 		Number:            e.Number,
 		EventId:           e.EventId,
@@ -90,7 +98,7 @@ func CreatePublicEvent(e Event) PublicEvent {
 		Member:            e.Member,
 		ClosedByMember:    e.ClosedByMember,
 		Status:            e.Status,
-		Logs:              e.Logs,
+		Logs:              logs,
 		Size:              e.Size,
 		GithubIssueId:     e.GithubIssueId.Int64,
 		GithubIssueNumber: e.GithubIssueNumber.Int64,

@@ -66,6 +66,7 @@ func TestMCPPostgres(t *testing.T) {
 		require.Equal(t, want, event.Member)
 	})
 	t.Run("Membership lifecycle", func(t *testing.T) { testMembershipLifecycle(t, db) })
+	t.Run("Home browser", testHome)
 	f := newFixture(t)
 	connect := func(sub string) *mcp.ClientSession {
 		return f.connect(t, f.token(t, sub, nil))

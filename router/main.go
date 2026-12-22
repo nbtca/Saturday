@@ -160,6 +160,7 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Summary:     "Get a public event by id",
 		Tags:        []string{"Event", "Public"},
 	}, EventRouterApp.GetPublicEventById)
+	huma.Register(api, huma.Operation{OperationID: "get-repair-contact", Method: http.MethodGet, Path: "/events/{EventId}/contact", Tags: []string{"Event", "Private"}}, repairContact)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-public-event-by-page",
@@ -227,6 +228,10 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Tags:        []string{"Event", "Client"},
 	}, EventRouterApp.Cancel)
 
+	huma.Register(api, huma.Operation{OperationID: "get-me", Method: http.MethodGet, Path: "/me", Tags: []string{"User"}}, getMe)
+	huma.Register(api, huma.Operation{OperationID: "patch-me", Method: http.MethodPatch, Path: "/me", Tags: []string{"User"}}, patchMe)
+	huma.Register(api, huma.Operation{OperationID: "accept-invitation", Method: http.MethodPut, Path: "/member-invitations/accept", Tags: []string{"Member", "Private"}}, acceptInvitation)
+	huma.Register(api, huma.Operation{OperationID: "patch-member", Method: http.MethodPatch, Path: "/member", Tags: []string{"Member", "Private"}}, MemberRouterApp.Update)
 	// Member authenticated endpoints
 	huma.Register(api, huma.Operation{OperationID: "delete-membership", Method: http.MethodDelete, Path: "/members/{MemberId}", Tags: []string{"Member", "Admin"}}, deleteMembership)
 	huma.Register(api, huma.Operation{OperationID: "restore-membership", Method: http.MethodPost, Path: "/members/{MemberId}/restore", Tags: []string{"Member", "Admin"}}, restoreMembership)

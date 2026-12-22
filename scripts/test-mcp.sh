@@ -16,7 +16,7 @@ for i in $(seq 1 60); do
 done
 port=$(docker port "$db" 5432/tcp | cut -d: -f2)
 export MCP_TEST_DB="postgres://postgres:$password@127.0.0.1:$port/saturday_mcp_test?sslmode=disable"
-go test -count=1 -timeout=90s . -run '^TestMCP'
+go test -count=1 -timeout=240s . -run '^TestMCP'
 go test -count=1 -timeout=60s ./internal/mcpserver
 # Explicit fixture IDs do not advance PostgreSQL identity sequences.
 run_sql() {

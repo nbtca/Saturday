@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"github.com/spf13/viper"
 	"io"
 	"net/http"
@@ -28,6 +29,17 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 		require.Equal(t, status, response.Code, response.Body.String())
 		return response.Body.String()
 	}
+	require.Contains(t, request("GET", "/me", member, 200), alex)
+	request("GET", "/events/1/contact", "", 401)
+	request("GET", "/events/1/contact", admin, 404)
+	var contact map[string]any
+	require.NoError(t, json.Unmarshal([]byte(request("GET", "/events/1/contact", member, 200)), &contact))
+	delete(contact, "$schema")
+	require.Equal(t, map[string]any{"channel": "phone", "value": "5551234"}, contact)
+	require.Contains(t, request("GET", "/events/1", member, 200), `"isAssignee":true`)
+	require.NotContains(t, request("GET", "/events/1", "", 200), "private notes")
+	require.NotContains(t, request("GET", "/member/events/1", member, 200), "5551234")
+	require.NotContains(t, request("GET", "/member/events", member, 200), "5551234")
 	request("DELETE", "/members/"+alex, admin, 409)
 	request("DELETE", "/members/"+kim, member, 401)
 	// A second member has no assignments and can be removed and restored.
@@ -65,6 +77,9 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 	require.NotContains(t, request("GET", "/members", "", 200), "PrivateAlias")
 	require.Contains(t, request("GET", "/members", member, 200), "PrivateAlias")
 	const dual = "Bearer dual-role"
+	require.Contains(t, request("GET", "/events/1", dual, 200), `"isOwner":true`)
+	require.Contains(t, request("GET", "/events/1/contact", dual, 200), "5551234")
+	request("GET", "/events/2/contact", dual, 404)
 	require.Contains(t, request("GET", "/member", dual, 200), other)
 	require.Contains(t, request("GET", "/client/events/1", dual, 200), "Laptop")
 	request("GET", "/client/events/2", dual, 401)

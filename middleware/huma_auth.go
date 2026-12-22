@@ -25,6 +25,10 @@ func GetAuthContextKey() AuthContextKey {
 func HumaAuthMiddleware(ctx huma.Context, next func(huma.Context)) {
 	// Get Authorization header
 	authHeader := ctx.Header("Authorization")
+	ctx.SetHeader("Vary", "Authorization")
+	if authHeader != "" {
+		ctx.SetHeader("Cache-Control", "private, no-store")
+	}
 	if authHeader == "" || authHeader == "Bearer" {
 		// No auth header provided, continue without authentication
 		// Individual operations will handle authorization requirements
