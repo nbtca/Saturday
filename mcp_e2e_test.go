@@ -3,6 +3,8 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -43,26 +45,64 @@ func TestMCPPostgres(t *testing.T) {
  (1,account_for('alice'),'Laptop','Screen',member_uuid('1000000001'),'5551234',now(),now(),'accepted'),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now(),'open');
  INSERT INTO event_log(event_log_id,event_id,description,gmt_create,action) SELECT 1,id,'private notes',now(),'create' FROM event WHERE number=1;`)
 	require.NoError(t, err)
-	t.Run("Home member display fields", func(t *testing.T) {
-		api := router.SetupRouter()
+	t.Run("REST client compatibility", func(t *testing.T) {
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/oidc/me" || r.Header.Get("Authorization") != "Bearer owner" {
+				http.Error(w, "denied", 401)
+				return
+			}
+			io.WriteString(w, `{"sub":"alice","roles":[]}`)
+		}))
+		defer provider.Close()
+		previous := viper.GetString("logto.endpoint")
+		viper.Set("logto.endpoint", provider.URL)
+		defer viper.Set("logto.endpoint", previous)
+		server := httptest.NewServer(router.SetupRouter())
+		defer server.Close()
 		type display struct{ MemberID, Alias, Avatar string }
 		want := display{"1000000001", "Alex", "/alex.png"}
-		get := func(path string, target any) {
-			t.Helper()
-			res := httptest.NewRecorder()
-			api.ServeHTTP(res, httptest.NewRequest("GET", path, nil))
-			require.Equal(t, 200, res.Code, path)
-			require.NoError(t, json.Unmarshal(res.Body.Bytes(), target))
+		for _, prefix := range []string{"", "/v2", "/v3"} {
+			get := func(path string, private bool, target any) {
+				t.Helper()
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+prefix+path, nil)
+				require.NoError(t, err)
+				if private {
+					req.Header.Set("Authorization", "Bearer owner")
+				}
+				res, err := server.Client().Do(req)
+				require.NoError(t, err)
+				defer res.Body.Close()
+				require.Equal(t, 200, res.StatusCode, prefix+path)
+				require.NoError(t, json.NewDecoder(res.Body).Decode(target))
+			}
+			var members []display
+			get("/members", false, &members)
+			require.Contains(t, members, want)
+			var member display
+			get("/members/1000000001", false, &member)
+			require.Equal(t, want, member)
+			var event struct {
+				Member display
+				Phone  string
+			}
+			get("/events/1", false, &event)
+			require.Equal(t, want, event.Member)
+			require.Empty(t, event.Phone)
+			if prefix == "/v3" {
+				continue
+			}
+			// Native V2 clients read the nested member and inline contact.
+			var detail struct {
+				Member            display
+				Phone             string
+				ClientID, EventID int64
+			}
+			get("/client/events/1", true, &detail)
+			require.EqualValues(t, 1, detail.ClientID)
+			require.EqualValues(t, 1, detail.EventID)
+			require.Equal(t, want, detail.Member)
+			require.Equal(t, "5551234", detail.Phone)
 		}
-		var members []display
-		get("/members", &members)
-		require.Contains(t, members, want)
-		var member display
-		get("/members/1000000001", &member)
-		require.Equal(t, want, member)
-		var event struct{ Member display }
-		get("/events/1", &event)
-		require.Equal(t, want, event.Member)
 	})
 	f := newFixture(t)
 	connect := func(sub string) *mcp.ClientSession {

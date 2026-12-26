@@ -73,19 +73,6 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		}
 	}
 
-	// Create Huma API
-	config := huma.DefaultConfig("Saturday API", "1.0.0")
-	config.Servers = []*huma.Server{
-		{URL: "https://api.nbtca.space", Description: "Production server"},
-		{URL: "http://localhost:4000", Description: "Development server"},
-	}
-
-	api := humachi.New(router, config)
-
-	// Add Huma middleware
-	api.UseMiddleware(middleware.HumaLogger())
-	api.UseMiddleware(middleware.HumaAuthMiddleware)
-
 	// Keep webhooks as raw endpoints since they don't need OpenAPI documentation
 	hook, _ := service.MakeGithubWebHook(viper.GetString("github.webhook_secret"))
 	router.Post("/webhook", func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +94,49 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		}
 	})
 
+	// Traefik currently strips /v2. Reuse the exact same V2 handler for
+	// stripped requests, direct clients and the explicit application prefix.
+	v2 := newREST("v2", "2.0.0", registerV2)
+	router.Mount("/v2", v2)
+	router.Mount("/v3", newREST("v3", "3.0.0-preview.1", registerV3))
+	router.Mount("/", v2)
+	return router
+}
+
+func newREST(prefix, version string, register func(huma.API)) http.Handler {
+	r := chi.NewRouter()
+	config := huma.DefaultConfig("Saturday API "+prefix, version)
+	config.Servers = []*huma.Server{
+		{URL: "https://api.nbtca.space/" + prefix, Description: "Production server"},
+		{URL: "http://localhost:4000/" + prefix, Description: "Development server"},
+	}
+	config.DocsPath = ""
+	r.Get("/docs", reference(prefix))
+	// Keep Huma's link transformer, then replace its root-relative schema
+	// handler so nested references stay in the selected API version.
+	config.CreateHooks = append(config.CreateHooks, func(c huma.Config) huma.Config {
+		c.SchemasPath = ""
+		return c
+	})
+	api := humachi.New(r, config)
+	api.UseMiddleware(middleware.HumaLogger())
+	api.UseMiddleware(middleware.HumaAuthMiddleware)
+	register(api)
+	r.Get("/schemas/{schema}", schemaHandler(api))
+	return r
+}
+
+func registerV2(api huma.API) {
+	registerShared(api)
+}
+
+// V3 starts with the existing contract. Move divergent operations out of
+// registerShared and register their handlers independently in each version.
+func registerV3(api huma.API) {
+	registerShared(api)
+}
+
+func registerShared(api huma.API) {
 	// Public endpoints (no authentication required)
 	huma.Register(api, huma.Operation{
 		OperationID: "ping",
@@ -429,6 +459,4 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Summary:     "Close event",
 		Tags:        []string{"Event", "Admin"},
 	}, EventRouterApp.Close)
-
-	return router
 }
