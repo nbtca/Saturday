@@ -9,11 +9,10 @@ See [field visibility](field-visibility.md) and [ticket numbering](event-identit
 The server runs all available migrations at startup. Pause writers, workers and old replicas before each database change. Use a maintenance window for exclusive locks. Build and test both Saturday revisions and Home before switching traffic. Keep automatic deployment on main in mind.
 
 1. Take a restorable database backup and record the current schema version and application images. Preserve the webhook encryption key and auth configuration. Migration 18 removes the unused setting table. Its down script restores only the definition.
-2. Run the checks below. Securely export the user-to-client number mapping after writes stop and before migration 24. Keep it outside source control. Archive subscription IDs, positions and attempts for comparison without exporting contact data or secrets.
-3. Stage the compatibility build through migration 21 (commit `2fb2da6`). It adds UUIDs, bio, joinYear, membership visibility, soft deletion, invitation bodies, actions and the contact endpoint. Start the updated Home build alongside this API before reopening traffic. Old Home cannot obtain contacts from ordinary event responses. Old student-based directory fields remain exposed during this stage, so keep it short and access-controlled. Local JWTs use process-scoped keys. Reauthenticate after a restart and keep sessions on the issuing replica. Review auto-published profiles and cohort years before opening the directory.
-4. Confirm the Home directory, volunteer filters, owner history and authorized callback with the new client. Invalidate cached bundles. Switch MCP consumers to userId for directory lookups and assigneeId for repair filters and assignments at the next cutover. Ticket numbers and opaque connected-profile IDs stay unchanged.
-5. Stop traffic and dispatch again. Refresh the backup and mapping, then start the final build through migration 25. Migration 22 converts journal entries and subscriptions in place. Keep the original subscription IDs, credentials, leases and positions. Migration 23 combines actors with their acting role. Missing actors with empty legacy values stay unknown. Migration 24 retires numeric client IDs. Migration 25 removes student-based references and prevents moving memberships between users.
-6. Confirm version 25 with dirty=false, compare counts and journal high-water marks, verify original owners, signed delivery and membership removal with a test account, then resume dispatch and traffic. Confirm no older replica can serve requests. Review previously published content separately.
+2. Run the checks below. Archive subscription IDs, positions and attempts for comparison without exporting contact data or secrets.
+3. Deploy Saturday with migrations through 25. Migration 22 converts journal entries and subscriptions in place. Migration 23 combines actors with their acting role. Migration 24 moves numeric client IDs to v2_client for installed clients and rollback. Migration 25 removes student-based references and prevents moving memberships between users.
+4. Confirm version 25 with dirty=false, compare counts and journal positions and review auto-published profiles. Test V2 through both the explicit and stripped routes. Verify the V3 specification includes /me and /events/{EventId}/contact through Traefik before deploying Home. See [routing](api/index.md).
+5. Check Home directory, assignments and authorized callback. Switch MCP consumers to userId and assigneeId. Verify signed delivery, membership removal and existing owners before resuming dispatch and traffic. Local JWTs use process-scoped keys and require reauthentication after restart.
 
 ## Preflight on versions 17–21
 
@@ -35,15 +34,9 @@ SELECT count(*), max(position) FROM repair_journal;
 SELECT id,position,attempts FROM repair_subscription ORDER BY id;
 ```
 
-Use psql in a protected directory with restrictive file permissions. Keep an encrypted copy until rollback is no longer needed.
+## Rollback
 
-```sql
-\copy (SELECT user_id,client_id FROM client_profile ORDER BY client_id) TO 'client_rollback.csv' CSV HEADER
-```
-
-## Rollback to the compatibility build
-
-Pause traffic and take a fresh snapshot. Use the same database and checkout for the complete rollback. The example assumes version 25, a clean migration record and psql launched from the repository root with the protected mapping available. Substitute an absolute path to the export. Check counts and the file provenance before executing. The temporary table must be loaded in the same session as the down migration. Newly created clients receive numbers above the exported maximum.
+Pause traffic, stop dispatch and take a fresh snapshot. Roll back Home to the V2 build before removing the V3 routes. The SQL below restores schema 21 for the intermediate Saturday image at commit 2fb2da6. Use it only in isolation for recovery. The down migration restores numeric client IDs directly from v2_client.
 
 ```sql
 \set ON_ERROR_STOP on
@@ -52,8 +45,6 @@ DO $$ BEGIN
  IF NOT EXISTS (SELECT FROM schema_migrations WHERE version=25 AND NOT dirty)
  THEN RAISE EXCEPTION 'expected clean schema 25'; END IF;
 END $$;
-CREATE TEMP TABLE client_rollback(user_id uuid PRIMARY KEY,client_id bigint UNIQUE NOT NULL);
-\copy client_rollback FROM '/protected/client_rollback.csv' CSV HEADER
 \i migrations/000025_membership_identity.down.sql
 \i migrations/000024_client_identity.down.sql
 \i migrations/000023_audit_actor.down.sql
@@ -62,7 +53,7 @@ UPDATE schema_migrations SET version=21 WHERE version=25 AND NOT dirty;
 COMMIT;
 ```
 
-Restart only the compatibility image and updated Home. Revert MCP filters and verify pending deliveries. The legacy split actor columns cannot distinguish all admin actions or unknown and system actors. Preserve the snapshot for audit. Rolling back below 20 removes visibility and soft deletion and could republish members. Use an isolated restore with access disabled and reconcile post-backup writes before serving any earlier version. If a migration is dirty, inspect transaction state before changing the recorded version.
+Keep production traffic off the intermediate image. Revert MCP filters and verify pending deliveries. The legacy split actor columns cannot distinguish all admin actions or unknown and system actors. Preserve the snapshot for audit. Rolling back below 20 removes visibility and soft deletion and could republish members. Use an isolated restore with access disabled and reconcile post-backup writes before serving any earlier version. If a migration is dirty, inspect transaction state before changing the recorded version.
 
 ## Local verification
 

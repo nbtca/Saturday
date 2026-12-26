@@ -113,14 +113,16 @@ type Role struct {
 }
 
 type PublicMember struct {
-	UserID   string `json:"userId" format:"uuid"`
-	JoinYear *int   `json:"joinYear,omitempty"`
-	Alias    string `json:"alias"`
-	Avatar   string `json:"avatar"`
-	Bio      string `json:"bio"`
-	Role     string `json:"role"`
+	GmtCreate   string `json:"-"`
+	GmtModified string `json:"-"`
+	UserID      string `json:"userId" format:"uuid"`
+	JoinYear    *int   `json:"joinYear,omitempty"`
+	Alias       string `json:"alias"`
+	Avatar      string `json:"avatar"`
+	Bio         string `json:"bio"`
+	Role        string `json:"role"`
 }
 
 func CreatePublicMember(m Member) PublicMember {
-	return PublicMember{UserID: m.UserID, JoinYear: m.JoinYear, Alias: m.Alias, Avatar: m.Avatar, Bio: m.Bio, Role: m.Role}
+	return PublicMember{GmtCreate: m.GmtCreate, GmtModified: m.GmtModified, UserID: m.UserID, JoinYear: m.JoinYear, Alias: m.Alias, Avatar: m.Avatar, Bio: m.Bio, Role: m.Role}
 }

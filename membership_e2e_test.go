@@ -21,7 +21,7 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 	require.NoError(t, db.QueryRow("SELECT account_for('alex'),account_for('kim')").Scan(&alex, &kim))
 	admin := util.GenToken("admin", kim)
 	member := util.GenToken("member", alex)
-	request := func(method, path, token string, status int, body ...string) string {
+	send := func(method, path, token string, status int, body ...string) string {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(strings.Join(body, "")))
 		if len(body) > 0 {
@@ -33,11 +33,21 @@ func testMembershipLifecycle(t *testing.T, db *sql.DB) {
 		require.Equal(t, status, response.Code, response.Body.String())
 		return response.Body.String()
 	}
+	request := func(method, path, token string, status int, body ...string) string {
+		t.Helper()
+		return send(method, "/v3"+path, token, status, body...)
+	}
 	require.Contains(t, request("GET", "/me", member, 200), alex)
+	require.NotContains(t, send("GET", "/v2/member/events/1", admin, 200), "5551234")
+	send("PUT", "/v2/member", member, 200, `{"MemberId":"","alias":"Alex","avatar":"","profile":"Legacy bio","phone":"","qq":""}`)
+	require.Contains(t, request("GET", "/me", member, 200), "Legacy bio")
 	request("GET", "/members/1000000001", "", 422)
 	require.Contains(t, request("GET", "/member", member, 200), `"studentId":"1000000001"`)
 	require.Contains(t, request("PATCH", "/member", member, 200, `{"visibility":"private"}`), `"visibility":"private"`)
 	require.NotContains(t, request("GET", "/events/1", "", 200), alex)
+	require.NotContains(t, send("GET", "/v2/events/1", "", 200), alex)
+	require.NotContains(t, send("GET", "/v2/events?memberId=1000000001", "", 200), "Laptop")
+	require.Contains(t, send("GET", "/v2/member/events/1", member, 200), alex)
 	require.NotContains(t, request("GET", "/events?assigneeId="+alex, "", 200), "Laptop")
 	require.NotContains(t, request("GET", "/members", "", 200), "Alex")
 	_, err := db.Exec("UPDATE users SET bio='legacy 1000000001' WHERE id=$1", alex)

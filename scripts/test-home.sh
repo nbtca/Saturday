@@ -20,7 +20,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 for i in $(seq 1 60); do
-  if curl -fsS "$base/saturday/members" 2>/dev/null | grep -q Alex; then break; fi
+  if curl -fsS "$base/saturday/v3/members" 2>/dev/null | grep -q Alex; then break; fi
   if [ "$i" = 60 ]; then tail -20 "$out/astro.log"; exit 1; fi
   sleep 1
 done

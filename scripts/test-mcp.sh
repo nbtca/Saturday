@@ -32,10 +32,7 @@ TEST_DB_DATASOURCE="$MCP_TEST_DB" go test -count=1 -timeout=60s ./repo -run '^Te
 
 # Exercise both directions against populated tables before discarding the database.
 run_sql < migrations/000025_membership_identity.down.sql
-# This database started at latest, so every client is new since the upgrade.
-{ echo 'CREATE TEMP TABLE client_rollback(user_id uuid PRIMARY KEY,client_id bigint UNIQUE NOT NULL);'
-  cat migrations/000024_client_identity.down.sql
-} | run_sql
+run_sql < migrations/000024_client_identity.down.sql
 run_sql < migrations/000023_audit_actor.down.sql
 run_sql < migrations/000022_assignment_identity.down.sql
 run_sql < migrations/000021_user_identity_transition.down.sql

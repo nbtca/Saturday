@@ -11,7 +11,7 @@ import (
 
 func main() {
 	response := httptest.NewRecorder()
-	router.SetupRouter().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/openapi-3.0.json", nil))
+	router.SetupRouter().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v3/openapi-3.0.json", nil))
 	if response.Code != http.StatusOK {
 		panic(response.Code)
 	}

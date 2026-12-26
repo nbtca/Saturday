@@ -33,12 +33,14 @@ func (EventRouter) GetPublicEventById(c context.Context, input *EventPathInput) 
 	return util.MakeCommonResponse(event), nil
 }
 
-func (EventRouter) GetPublicEventByPage(c context.Context, input *struct {
+type PublicEventsInput struct {
 	dto.PageRequest
 	Status     []string `query:"status"`
 	Order      string   `query:"order" default:"ASC"`
 	AssigneeID string   `query:"assigneeId" format:"uuid"`
-}) (*util.CommonResponse[[]model.PublicEvent], error) {
+}
+
+func (EventRouter) GetPublicEventByPage(c context.Context, input *PublicEventsInput) (*util.CommonResponse[[]model.PublicEvent], error) {
 	viewer, err := repairViewer(c)
 	if err != nil {
 		return nil, err

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nbtca/saturday/router"
@@ -32,7 +33,14 @@ func testHome(t *testing.T) {
 	previous := viper.GetString("logto.endpoint")
 	viper.Set("logto.endpoint", provider.URL)
 	defer viper.Set("logto.endpoint", previous)
-	api := httptest.NewServer(router.SetupRouter())
+	handler := router.SetupRouter()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/v3/") {
+			http.NotFound(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	defer api.Close()
 	root, err := filepath.Abs("scripts/test-home.sh")
 	require.NoError(t, err)

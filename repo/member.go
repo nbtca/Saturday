@@ -127,10 +127,14 @@ func seedUserDisplay(ctx context.Context, tx *sqlx.Tx, m model.Member) error {
 func CreateMember(member *model.Member) error {
 	member.GmtCreate = util.GetDate()
 	member.GmtModified = util.GetDate()
+	var user any = member.UserID
+	if member.UserID == "" {
+		user = squirrel.Expr("account_for('')")
+	}
 	sqlMember, argsMember, _ := sq.Insert("member_profile").Columns(
 		"student_id", "user_id", "name", "section",
 		"phone", "qq", "creator_id", "gmt_create", "gmt_modified").Values(
-		member.StudentID, member.UserID, member.Name, member.Section,
+		member.StudentID, user, member.Name, member.Section,
 		member.Phone, member.QQ, member.CreatorID,
 		member.GmtCreate, member.GmtModified).Suffix("RETURNING user_id").ToSql()
 	conn, err := db.Beginx()

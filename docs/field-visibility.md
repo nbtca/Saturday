@@ -1,5 +1,7 @@
 # Field visibility
 
+## V3 and MCP
+
 A UUID identifies a user. It grants no permissions. A requester can also volunteer, but the requester ID is never part of a repair response.
 
 | Surface | Visible fields and restrictions |
@@ -18,3 +20,9 @@ A public assignment occurrence is suppressed entirely if the assignee is no long
 Soft deletion retains roles and preferences for restoration. It hides the membership, denies technician access and leaves requester history intact. An admin must release or complete active work before removal and cannot remove themselves. Restoring the membership restores the saved visibility. Deleted membership is distinct from deleting a repair.
 
 See the [deployment runbook](user-identity.md), [REST projections](../model/event.go), [authorization rules](../service/event_access.go) and [feed queries](../repo/repair_journal.go).
+
+## V2 compatibility
+
+Both the unprefixed and /v2 routes use the same legacy types. Treat memberId as an opaque string. It now contains the user UUID so the member and ticket agree without publishing student numbers. Existing ten-digit lookup keys are accepted subject to visibility. Profile maps to bio. Private member and token responses retain legacy provider fields.
+
+Public repairs omit contact fields and use zero for clientId. Private responses return the numeric clientId only to the owner. The owner and the current technician on accepted or committed work receive inline contact fields. Review privileges alone do not grant contact access. V2 may include the visible assignee and closer IDs in private history and photo metadata.

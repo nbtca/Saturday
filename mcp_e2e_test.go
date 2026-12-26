@@ -3,6 +3,8 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -51,7 +53,7 @@ func TestMCPPostgres(t *testing.T) {
 		get := func(path string, target any) {
 			t.Helper()
 			res := httptest.NewRecorder()
-			api.ServeHTTP(res, httptest.NewRequest("GET", path, nil))
+			api.ServeHTTP(res, httptest.NewRequest("GET", "/v3"+path, nil))
 			require.Equal(t, 200, res.Code, path)
 			require.NotContains(t, res.Body.String(), "1000000001")
 			require.NotContains(t, res.Body.String(), `"studentId"`)
@@ -67,6 +69,89 @@ func TestMCPPostgres(t *testing.T) {
 		var event struct{ Assignee display }
 		get("/events/1", &event)
 		require.Equal(t, want, event.Assignee)
+	})
+	t.Run("REST client compatibility", func(t *testing.T) {
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/oidc/me" && r.Header.Get("Authorization") == "Bearer technician" {
+				io.WriteString(w, `{"sub":"alex","roles":["Repair Member"]}`)
+				return
+			}
+			if r.URL.Path != "/oidc/me" || r.Header.Get("Authorization") != "Bearer owner" {
+				http.Error(w, "denied", 401)
+				return
+			}
+			io.WriteString(w, `{"sub":"alice","roles":[]}`)
+		}))
+		defer provider.Close()
+		previous := viper.GetString("logto.endpoint")
+		viper.Set("logto.endpoint", provider.URL)
+		defer viper.Set("logto.endpoint", previous)
+		server := httptest.NewServer(router.SetupRouter())
+		defer server.Close()
+		type display struct{ MemberID, Alias, Avatar string }
+		want := display{"10000000-0000-4000-8000-000000000001", "Alex", "/alex.png"}
+		for _, prefix := range []string{"", "/v2"} {
+			get := func(path, token string, target any) {
+				t.Helper()
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+prefix+path, nil)
+				require.NoError(t, err)
+				if token != "" {
+					req.Header.Set("Authorization", "Bearer "+token)
+				}
+				res, err := server.Client().Do(req)
+				require.NoError(t, err)
+				defer res.Body.Close()
+				require.Equal(t, 200, res.StatusCode, prefix+path)
+				require.NoError(t, json.NewDecoder(res.Body).Decode(target))
+			}
+			var members []display
+			get("/members", "", &members)
+			require.Contains(t, members, want)
+			var member display
+			get("/members/1000000001", "", &member)
+			require.Equal(t, want, member)
+			var event struct {
+				Member display
+				Phone  string
+			}
+			get("/events/1", "", &event)
+			require.Equal(t, want, event.Member)
+			require.Empty(t, event.Phone)
+
+			// Native V2 clients read the nested member and inline contact.
+			var detail struct {
+				Member            display
+				Phone             string
+				ClientID, EventID int64
+				MemberID          string
+			}
+			get("/client/events/1", "owner", &detail)
+			require.EqualValues(t, 1, detail.ClientID)
+			require.EqualValues(t, 1, detail.EventID)
+			require.Equal(t, want, detail.Member)
+			require.Equal(t, "5551234", detail.Phone)
+			var me display
+			get("/member", "technician", &me)
+			require.Equal(t, want, me)
+			detail.Phone = ""
+			detail.MemberID = ""
+			get("/member/events/1", "technician", &detail)
+			require.Equal(t, me.MemberID, detail.MemberID)
+			require.Equal(t, me, detail.Member)
+			require.Equal(t, "5551234", detail.Phone)
+			require.Zero(t, detail.ClientID)
+			for _, key := range []string{"1000000001", me.MemberID} {
+				var tickets []struct {
+					EventID int64
+					Member  display
+				}
+				get("/events?memberId="+key, "", &tickets)
+				require.Len(t, tickets, 1)
+				require.EqualValues(t, 1, tickets[0].EventID)
+				require.Equal(t, me, tickets[0].Member)
+			}
+
+		}
 	})
 	t.Run("Membership lifecycle", func(t *testing.T) { testMembershipLifecycle(t, db) })
 	t.Run("Home browser", testHome)
