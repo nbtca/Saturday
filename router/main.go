@@ -73,19 +73,6 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		}
 	}
 
-	// Create Huma API
-	config := huma.DefaultConfig("Saturday API", "1.0.0")
-	config.Servers = []*huma.Server{
-		{URL: "https://api.nbtca.space", Description: "Production server"},
-		{URL: "http://localhost:4000", Description: "Development server"},
-	}
-
-	api := humachi.New(router, config)
-
-	// Add Huma middleware
-	api.UseMiddleware(middleware.HumaLogger())
-	api.UseMiddleware(middleware.HumaAuthMiddleware)
-
 	// Keep webhooks as raw endpoints since they don't need OpenAPI documentation
 	hook, _ := service.MakeGithubWebHook(viper.GetString("github.webhook_secret"))
 	router.Post("/webhook", func(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +94,39 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		}
 	})
 
-	// Public endpoints (no authentication required)
+	// Traefik currently strips /v2. Reuse the exact same V2 handler for
+	// stripped requests, direct clients and the explicit application prefix.
+	v2 := newREST("v2", "2.0.0", registerV2)
+	router.Mount("/v2", v2)
+	router.Mount("/v3", newREST("v3", "3.0.0-preview.1", registerV3))
+	router.Mount("/", v2)
+	return router
+}
+
+func newREST(prefix, version string, register func(huma.API)) http.Handler {
+	r := chi.NewRouter()
+	config := huma.DefaultConfig("Saturday API "+prefix, version)
+	config.Servers = []*huma.Server{
+		{URL: "https://api.nbtca.space/" + prefix, Description: "Production server"},
+		{URL: "http://localhost:4000/" + prefix, Description: "Development server"},
+	}
+	config.DocsPath = ""
+	r.Get("/docs", reference(prefix))
+	// Keep Huma's link transformer, then replace its root-relative schema
+	// handler so nested references stay in the selected API version.
+	config.CreateHooks = append(config.CreateHooks, func(c huma.Config) huma.Config {
+		c.SchemasPath = ""
+		return c
+	})
+	api := humachi.New(r, config)
+	api.UseMiddleware(middleware.HumaLogger())
+	api.UseMiddleware(middleware.HumaAuthMiddleware)
+	register(api)
+	r.Get("/schemas/{schema}", schemaHandler(api))
+	return r
+}
+
+func registerShared(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "ping",
 		Method:      http.MethodGet,
@@ -122,9 +141,54 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "soft-delete-event", Method: http.MethodDelete, Path: "/admin/events/{EventId}",
+		Summary: "Soft delete a repair", Tags: []string{"Event", "Admin"},
+	}, EventRouterApp.DeleteEvent)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "restore-event", Method: http.MethodPost, Path: "/admin/events/{EventId}/restore",
+		Summary: "Restore a soft-deleted repair", Tags: []string{"Event", "Admin"},
+	}, EventRouterApp.RestoreEvent)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-notification-preferences",
+		Method:      http.MethodGet,
+		Path:        "/member/notification-preferences",
+		Summary:     "Get member notification preferences",
+		Tags:        []string{"Member", "Private"},
+	}, MemberRouterApp.GetNotificationPreferences)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "update-notification-preferences",
+		Method:      http.MethodPut,
+		Path:        "/member/notification-preferences",
+		Summary:     "Update member notification preferences",
+		Tags:        []string{"Member", "Private"},
+	}, MemberRouterApp.UpdateNotificationPreferences)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "invite-repair-member",
+		Method:      http.MethodPost,
+		Path:        "/member-invitations",
+		Summary:     "Email a repair team invitation",
+		Tags:        []string{"Member", "Admin"},
+	}, MemberRouterApp.Invite)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "export-events-xlsx",
+		Method:      http.MethodGet,
+		Path:        "/events/xlsx",
+		Summary:     "Export events to XLSX",
+		Tags:        []string{"Event", "Admin"},
+	}, EventRouterApp.ExportEventsToXlsx)
+}
+
+func registerV3(api huma.API) {
+	registerShared(api)
+	huma.Register(api, huma.Operation{
 		OperationID: "get-public-member",
 		Method:      http.MethodGet,
-		Path:        "/members/{MemberId}",
+		Path:        "/members/{userId}",
 		Summary:     "Get a public member by id",
 		Tags:        []string{"Member", "Public"},
 	}, MemberRouterApp.GetPublicMemberById)
@@ -161,6 +225,8 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Tags:        []string{"Event", "Public"},
 	}, EventRouterApp.GetPublicEventById)
 
+	huma.Register(api, huma.Operation{OperationID: "get-repair-contact", Method: http.MethodGet, Path: "/events/{EventId}/contact", Tags: []string{"Event", "Private"}}, repairContact)
+
 	huma.Register(api, huma.Operation{
 		OperationID: "get-public-event-by-page",
 		Method:      http.MethodGet,
@@ -169,16 +235,6 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Tags:        []string{"Event", "Public"},
 	}, EventRouterApp.GetPublicEventByPage)
 
-	huma.Register(api, huma.Operation{
-		OperationID: "soft-delete-event", Method: http.MethodDelete, Path: "/admin/events/{EventId}",
-		Summary: "Soft delete a repair", Tags: []string{"Event", "Admin"},
-	}, EventRouterApp.DeleteEvent)
-	huma.Register(api, huma.Operation{
-		OperationID: "restore-event", Method: http.MethodPost, Path: "/admin/events/{EventId}/restore",
-		Summary: "Restore a soft-deleted repair", Tags: []string{"Event", "Admin"},
-	}, EventRouterApp.RestoreEvent)
-
-	// Client authenticated endpoints
 	huma.Register(api, huma.Operation{
 		OperationID: "create-token-via-logto",
 		Method:      http.MethodPost,
@@ -227,7 +283,18 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Tags:        []string{"Event", "Client"},
 	}, EventRouterApp.Cancel)
 
-	// Member authenticated endpoints
+	huma.Register(api, huma.Operation{OperationID: "get-me", Method: http.MethodGet, Path: "/me", Tags: []string{"User"}}, getMe)
+
+	huma.Register(api, huma.Operation{OperationID: "patch-me", Method: http.MethodPatch, Path: "/me", Tags: []string{"User"}}, patchMe)
+
+	huma.Register(api, huma.Operation{OperationID: "accept-invitation", Method: http.MethodPut, Path: "/member-invitations/accept", Tags: []string{"Member", "Private"}}, acceptInvitation)
+
+	huma.Register(api, huma.Operation{OperationID: "patch-member", Method: http.MethodPatch, Path: "/member", Tags: []string{"Member", "Private"}}, MemberRouterApp.Update)
+
+	huma.Register(api, huma.Operation{OperationID: "delete-membership", Method: http.MethodDelete, Path: "/members/{userId}", Tags: []string{"Member", "Admin"}}, deleteMembership)
+
+	huma.Register(api, huma.Operation{OperationID: "restore-membership", Method: http.MethodPost, Path: "/members/{userId}/restore", Tags: []string{"Member", "Admin"}}, restoreMembership)
+
 	huma.Register(api, huma.Operation{
 		OperationID: "activate-member",
 		Method:      http.MethodPatch,
@@ -259,22 +326,6 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Summary:     "Update member avatar",
 		Tags:        []string{"Member", "Private"},
 	}, MemberRouterApp.UpdateAvatar)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "get-notification-preferences",
-		Method:      http.MethodGet,
-		Path:        "/member/notification-preferences",
-		Summary:     "Get member notification preferences",
-		Tags:        []string{"Member", "Private"},
-	}, MemberRouterApp.GetNotificationPreferences)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "update-notification-preferences",
-		Method:      http.MethodPut,
-		Path:        "/member/notification-preferences",
-		Summary:     "Update member notification preferences",
-		Tags:        []string{"Member", "Private"},
-	}, MemberRouterApp.UpdateNotificationPreferences)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-member-events",
@@ -358,34 +409,9 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	}, EventRouterApp.DeletePhoto)
 
 	huma.Register(api, huma.Operation{
-		OperationID: "invite-repair-member",
-		Method:      http.MethodPost,
-		Path:        "/member-invitations",
-		Summary:     "Email a repair team invitation",
-		Tags:        []string{"Member", "Admin"},
-	}, MemberRouterApp.Invite)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "provision-repair-member",
-		Method:      http.MethodPut,
-		Path:        "/member-invitations/accept/{MemberId}",
-		Summary:     "Accept a repair team invitation",
-		Tags:        []string{"Member", "Private"},
-	}, MemberRouterApp.Provision)
-
-	// Admin authenticated endpoints
-	huma.Register(api, huma.Operation{
-		OperationID: "create-members",
-		Method:      http.MethodPost,
-		Path:        "/members",
-		Summary:     "Create multiple members",
-		Tags:        []string{"Member", "Admin"},
-	}, MemberRouterApp.CreateMany)
-
-	huma.Register(api, huma.Operation{
 		OperationID: "create-member",
 		Method:      http.MethodPost,
-		Path:        "/members/{MemberId}",
+		Path:        "/members",
 		Summary:     "Create member",
 		Tags:        []string{"Member", "Admin"},
 	}, MemberRouterApp.Create)
@@ -401,18 +427,10 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 	huma.Register(api, huma.Operation{
 		OperationID: "update-member-basic",
 		Method:      http.MethodPatch,
-		Path:        "/members/{MemberId}",
+		Path:        "/members/{userId}",
 		Summary:     "Update member basic info",
 		Tags:        []string{"Member", "Admin"},
 	}, MemberRouterApp.UpdateBasic)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "export-events-xlsx",
-		Method:      http.MethodGet,
-		Path:        "/events/xlsx",
-		Summary:     "Export events to XLSX",
-		Tags:        []string{"Event", "Admin"},
-	}, EventRouterApp.ExportEventsToXlsx)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "reject-commit-event",
@@ -429,6 +447,4 @@ func SetupRouterWithWebhooks(hooks *mcpserver.Webhooks) *chi.Mux {
 		Summary:     "Close event",
 		Tags:        []string{"Event", "Admin"},
 	}, EventRouterApp.Close)
-
-	return router
 }

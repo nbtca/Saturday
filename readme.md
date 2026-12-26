@@ -4,9 +4,9 @@ Saturday powers NBTCA’s repair service. Clients can submit and track repair re
 
 ## REST API
 
-Use [https://api.nbtca.space](https://api.nbtca.space) as the production base URL. Browse the [API reference](https://api.nbtca.space/docs) for available endpoints and request formats.
+Use `https://api.nbtca.space/v2` for existing REST clients. The [V2 reference](https://api.nbtca.space/v2/docs) and [V3 preview](https://api.nbtca.space/v3/docs) each publish their own OpenAPI specification. The [versioning guide](docs/api/index.md) covers local URLs and proxy compatibility.
 
-To check connectivity, run `curl https://api.nbtca.space/ping`.
+To check connectivity, run `curl https://api.nbtca.space/v2/ping`.
 
 ## MCP
 

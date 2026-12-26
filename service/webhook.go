@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -131,7 +130,6 @@ func (gh *GithubWebHook) handleIssueCommentPayload(comment github.IssueCommentPa
 	if err != nil {
 		return err
 	}
-	util.Logger.Debugf("command from github webhook: %s", command)
 
 	event, err := repo.GetEventByIssueId(comment.Issue.ID)
 	if err != nil {
@@ -144,20 +142,24 @@ func (gh *GithubWebHook) handleIssueCommentPayload(comment github.IssueCommentPa
 	if err != nil {
 		return err
 	}
-	if member.MemberId == "" {
+	if member.UserID == "" {
 		return util.MakeValidationError("member not found", nil)
 	}
-	util.Logger.Tracef("member found: %v", member)
 	logtoUserRoleResponse, err := LogtoServiceApp.FetchUserRole(member.LogtoId)
 	if err != nil {
 		return fmt.Errorf("logto user role error %v", err)
 	}
 	identity := model.Identity{
-		Id:     member.MemberId,
+		Id:     member.UserID,
 		Member: member,
 		Role:   MemberServiceApp.MapLogtoUserRole(logtoUserRoleResponse),
 	}
-	util.Logger.Tracef("using identity %v", identity)
+	if (identity.Role != "admin" && identity.Role != "member") || (member.Role != "admin" && member.Role != "member") {
+		return util.MakeValidationError("active membership required", nil)
+	}
+	if member.Role != "admin" {
+		identity.Role = "member"
+	}
 
 	return gh.processCommand(comment, command, event, identity)
 }
@@ -189,14 +191,6 @@ func (gh *GithubWebHook) processCommand(comment github.IssueCommentPayload, comm
 
 func (gh *GithubWebHook) handleAcceptCommand(comment github.IssueCommentPayload, event model.Event, identity model.Identity, acceptedLabel string) error {
 	err := EventServiceApp.Act(&event, identity, util.Accept)
-	if err != nil {
-		return err
-	}
-	user, _, err := util.GetUserById(comment.Sender.ID)
-	if err != nil {
-		return err
-	}
-	_, _, err = util.AddIssueAssignee(int(comment.Issue.Number), []string{*user.Login})
 	if err != nil {
 		return err
 	}
@@ -285,8 +279,6 @@ func (l *LogtoWebHook) Handle(request *http.Request) error {
 		return fmt.Errorf("failed to parse request body into UserEvent: %v", err)
 	}
 
-	log.Printf("Received UserEvent: %+v", userEvent)
-
 	var logtoUsersResponse FetchLogtoUsersResponse
 	var user map[string]any
 	if userEvent.Event == "PostSignIn" {
@@ -299,28 +291,18 @@ func (l *LogtoWebHook) Handle(request *http.Request) error {
 		return fmt.Errorf("failed to marshal UserEvent.Data: %v", err)
 	}
 	if err := json.Unmarshal(dataBytes, &logtoUsersResponse); err != nil {
-		log.Printf("Not FetchLogtoUsersResponse: %v", err)
 		return nil
-	} else {
-		log.Printf("Successfully mapped to FetchLogtoUsersResponse: %+v", logtoUsersResponse)
 	}
 	member, err := MemberServiceApp.GetMemberByLogtoId(logtoUsersResponse.Id)
 	if err != nil {
 		return err
 	}
-	if member.MemberId == "" {
+	if member.UserID == "" {
 		return util.MakeValidationError("member not found", nil)
 	}
-	member.Avatar = logtoUsersResponse.Avatar
-	if logtoUsersResponse.Name != "" {
-		member.Alias = logtoUsersResponse.Name
+	// A provider display name may be a legal name. Keep local display choices.
+	if logtoUsersResponse.Identities == nil {
+		return nil
 	}
-	if logtoUsersResponse.UserName != "" {
-		member.Alias = logtoUsersResponse.UserName
-	}
-	if gh, ok := logtoUsersResponse.Identities["github"]; ok {
-		member.GithubId = gh.UserId
-	}
-	return MemberServiceApp.UpdateMember(member)
-
+	return repo.UpdateGithubIdentity(member.UserID, logtoUsersResponse.Identities["github"].UserId)
 }

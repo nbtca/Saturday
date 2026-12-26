@@ -22,11 +22,11 @@ func TestCreateEventPhotosChecksCapacityUnderLock(t *testing.T) {
 	sq = squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
 
 	var uploader string
-	if err := db.Get(&uploader, "SELECT student_id FROM member_profile ORDER BY student_id LIMIT 1"); err != nil {
+	if err := db.Get(&uploader, "SELECT user_id FROM member_profile ORDER BY student_id LIMIT 1"); err != nil {
 		t.Fatal(err)
 	}
 	var eventId int64
-	if err := db.Get(&eventId, `INSERT INTO event (requester_id, gmt_create, gmt_modified,status) VALUES ((SELECT user_id FROM client_profile WHERE client_id=1), now(), now(),'accepted') RETURNING number`); err != nil {
+	if err := db.Get(&eventId, `INSERT INTO event (requester_id, gmt_create, gmt_modified,status) VALUES ((SELECT user_id FROM client_profile LIMIT 1), now(), now(),'accepted') RETURNING number`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -38,7 +38,7 @@ func TestCreateEventPhotosChecksCapacityUnderLock(t *testing.T) {
 	full := errors.New("full")
 	batch := make([]model.EventPhoto, 15)
 	for i := range batch {
-		batch[i] = model.EventPhoto{EventId: eventId, ObjectKey: "k", MemberId: uploader, GmtCreate: "2026-10-15T10:00:00+08:00"}
+		batch[i] = model.EventPhoto{EventId: eventId, ObjectKey: "k", UploaderID: uploader, GmtCreate: "2026-10-15T10:00:00+08:00"}
 	}
 	check := func(status string, count int) error {
 		time.Sleep(50 * time.Millisecond)

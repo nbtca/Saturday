@@ -2,15 +2,11 @@ package middleware
 
 import (
 	"context"
-	"log"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/nbtca/saturday/model"
 	"github.com/nbtca/saturday/service"
-	"github.com/nbtca/saturday/util"
 )
 
 // AuthContext represents the authentication context for Huma operations
@@ -33,80 +29,13 @@ func AuthenticateUser(authHeader string, acceptableRoles ...Role) (*AuthContext,
 		return nil, huma.Error401Unauthorized("not authorized, missing token")
 	}
 
-	// Handle legacy JWT token (used by wechat mini app)
-	if len(strings.Split(authHeader, ".")) > 1 && !strings.HasPrefix(authHeader, "Bearer ") {
-		tokenParsed, claims, err := util.ParseToken(authHeader)
-		if err != nil || !tokenParsed.Valid {
-			return nil, huma.Error401Unauthorized("not authorized, token not valid")
-		}
-		for _, roleObj := range acceptableRoles {
-			if string(roleObj) == claims.Role {
-				return &AuthContext{
-					ID:          claims.Who,
-					Member:      claims.Member,
-					Role:        claims.Role,
-					IsLegacyJWT: true,
-				}, nil
-			}
-		}
-		return nil, huma.Error401Unauthorized("not authorized, invalid role")
-	}
-
-	// Strip bearer prefix
-	tokenStr, err := util.GetTokenString(authHeader)
+	auth, err := authenticateToken(authHeader)
 	if err != nil {
-		return nil, huma.Error401Unauthorized("invalid token type")
+		return nil, huma.Error401Unauthorized("not authorized")
 	}
-
-	// Fetch user info from Logto
-	userinfo, err := service.LogtoServiceApp.FetchUserInfo(tokenStr)
-	if err != nil {
-		return nil, huma.Error401Unauthorized("not authorized: " + err.Error())
-	}
-
-	// Determine user roles
-	var role string
-	userRoles := []string{"client"}
-	if slices.Contains(userinfo.Roles, "Repair Admin") {
-		userRoles = append(userRoles, "admin")
-		role = "admin"
-	}
-	if slices.Contains(userinfo.Roles, "Repair Member") {
-		userRoles = append(userRoles, "member")
-		if role == "" {
-			role = "member"
-		}
-	}
-
-	// Check if user has acceptable role
-	for _, r := range acceptableRoles {
-		if slices.Contains(userRoles, string(r)) {
-			// only client role, no need to load member
-			log.Println("userRoles", userRoles)
-			if len(userRoles) == 1 {
-				return &AuthContext{
-					User: AuthContextUser{
-						Role:     userRoles,
-						UserInfo: userinfo,
-					},
-				}, nil
-			}
-			member, err := service.MemberServiceApp.GetMemberByLogtoId(userinfo.Sub)
-			if err != nil {
-				return nil, huma.Error401Unauthorized("not authorized, failed to load member")
-			}
-
-			user := AuthContextUser{
-				Role:     userRoles,
-				UserInfo: userinfo,
-			}
-
-			return &AuthContext{
-				User:   user,
-				ID:     member.MemberId,
-				Member: member,
-				Role:   role,
-			}, nil
+	for _, role := range acceptableRoles {
+		if auth.Role == string(role) || (!auth.IsLegacyJWT && slices.Contains(auth.User.Role, string(role))) {
+			return auth, nil
 		}
 	}
 	return nil, huma.Error401Unauthorized("not authorized")
@@ -121,24 +50,19 @@ func LoadEvent(eventId string) (model.Event, error) {
 	return event, nil
 }
 
-// GetClientIdFromAuth extracts client ID from authentication context
-func GetClientIdFromAuth(auth *AuthContext) (int64, error) {
+// ClientUserID resolves client participation independently of membership.
+func ClientUserID(auth *AuthContext) (string, error) {
 	if auth.IsLegacyJWT {
-		// For legacy JWT tokens, parse the ID
-		return strconv.ParseInt(auth.ID, 10, 64)
-	}
-
-	// For Logto tokens, create client by Logto ID if not exists
-	if auth.User.UserInfo.Sub != "" {
-		client, err := service.ClientServiceApp.CreateClientByLogtoIdIfNotExists(auth.User.UserInfo.Sub)
-		if err != nil {
-			return 0, err
+		if auth.Role != "client" {
+			return "", nil
 		}
-		return client.ClientId, nil
+		return auth.ID, nil
 	}
-
-	// Fallback to parsing ID
-	return strconv.ParseInt(auth.ID, 10, 64)
+	if auth.User.UserInfo.Sub == "" {
+		return "", huma.Error401Unauthorized("missing subject")
+	}
+	client, err := service.ClientServiceApp.GetClientByLogtoId(auth.User.UserInfo.Sub)
+	return client.UserID, err
 }
 
 // CreateIdentityFromAuth creates a model.Identity from AuthContext
@@ -164,17 +88,21 @@ func MustGetAuthContext(ctx context.Context) *AuthContext {
 	return authCtx
 }
 
-// GetClientIdFromAuthContext extracts client ID from auth context in context
-func GetClientIdFromAuthContext(ctx context.Context) (int64, error) {
-	authCtx := GetAuthContextFromContext(ctx)
-	if authCtx == nil {
-		return 0, huma.Error401Unauthorized("no authentication context found")
-	}
-	return GetClientIdFromAuth(authCtx)
-}
-
 // MustGetEventContext placeholder - not used in new approach
 func MustGetEventContext(ctx context.Context) struct{ Event model.Event } {
 	// This function is not used in the new approach
 	panic("MustGetEventContext should not be called in new Huma operations")
+}
+
+// EnsureClientUserID is reserved for first submission. Reading a ticket
+// must not create client participation for a volunteer.
+func EnsureClientUserID(auth *AuthContext) (string, error) {
+	if auth.IsLegacyJWT {
+		return ClientUserID(auth)
+	}
+	if auth.User.UserInfo.Sub == "" {
+		return "", huma.Error401Unauthorized("missing subject")
+	}
+	client, err := service.ClientServiceApp.CreateClientByLogtoIdIfNotExists(auth.User.UserInfo.Sub)
+	return client.UserID, err
 }

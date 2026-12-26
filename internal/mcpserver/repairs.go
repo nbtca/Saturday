@@ -45,7 +45,7 @@ func myAccess(ctx context.Context) (access, error) {
 	info := auth.TokenInfoFromContext(ctx)
 	p := grants(info.Scopes)
 	a := access{user: user, Views: []string{}, Request: p.write}
-	if user.ClientId > 0 {
+	if user.ClientUserID != "" {
 		a.Views = append(a.Views, "requested")
 	}
 	if user.Id != "" {
@@ -57,7 +57,7 @@ func myAccess(ctx context.Context) (access, error) {
 			if err != nil {
 				return access{}, errors.New("membership unavailable")
 			}
-			a.Review = m.Role == "admin" && m.MemberId == user.Id
+			a.Review = m.Role == "admin" && m.UserID == user.Id
 		}
 	} else if p.contact || p.admin {
 		a.Next = "Sign in with an active repair membership."
@@ -70,9 +70,9 @@ func myAccess(ctx context.Context) (access, error) {
 }
 func (a access) actions(e model.Event) []string {
 	var out []string
-	assigned := a.user.Id != "" && a.user.Id == e.MemberId
+	assigned := a.user.Id != "" && a.user.Id == e.AssigneeID
 	if e.Status == util.Open {
-		if a.Request && a.user.ClientId > 0 && e.ClientId == a.user.ClientId {
+		if a.Request && a.user.ClientUserID != "" && e.RequesterID == a.user.ClientUserID {
 			out = append(out, "update_repair", "prepare_repair_input", "cancel_repair")
 		}
 		if a.Work {
@@ -275,7 +275,7 @@ func apply(ctx context.Context, op util.Action, q change, f fields) (*mcp.CallTo
 		ctx = context.WithValue(ctx, accessKey{}, nil)
 	}
 	if !result.Replayed {
-		service.PublishRepair(result, info.UserID)
+		service.PublishRepair(result)
 	}
 	_, out, err := getEvent(ctx, nil, eventID{result.Event.EventId})
 	out.Replayed = result.Replayed
@@ -301,7 +301,7 @@ func readWork(ctx context.Context, _ *mcp.CallToolRequest, q eventID) (*mcp.Call
 		return nil, work{}, err
 	}
 	r, err := repo.ReadRepair(ctx, q.ID, true)
-	if err != nil || !(a.Review || a.Work && a.user.Id == r.Event.MemberId) {
+	if err != nil || !(a.Review || a.Work && a.user.Id == r.Event.AssigneeID) {
 		return nil, work{}, repo.ErrRepairAccess
 	}
 	out := work{Version: r.Version, Status: r.Event.Status, Size: r.Event.Size, Reports: []workItem{}}

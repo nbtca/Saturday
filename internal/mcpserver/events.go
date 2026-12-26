@@ -47,7 +47,7 @@ func (h *Webhooks) listTypes(ctx context.Context, _ *mcp.ServerSession, _ *mcp.P
 		schema                   any
 	}{
 		{created, "A public repair request was created. Use get_event with data.eventId.", "", nil},
-		{assigned, "A repair was assigned or reassigned. Filter by memberId for a specific assignee.", "memberId", map[string]any{"type": "string", "minLength": 1, "maxLength": 10}},
+		{assigned, "A repair was assigned or reassigned. Filter by assigneeId for a specific assignee.", "assigneeId", map[string]any{"type": "string", "format": "uuid"}},
 		{statusChanged, "A repair changed status. Filter by eventId to follow one repair or status for a destination status.", "status", map[string]any{"type": "string", "enum": statuses}},
 		{requestUpdated, "Assignment or status changes on requests I filed. Requires a linked requester profile. Defaults to all my requests.", "status", map[string]any{"type": "string", "enum": statuses}},
 		{assignmentChanged, "Repairs assigned to or released by me. Requires active membership.", "change", map[string]any{"type": "string", "enum": []string{"gained", "lost"}}},
@@ -104,10 +104,11 @@ func (p eventParams) filter() (repo.RepairFilter, error) {
 			if json.Unmarshal(value, &f.EventID) != nil || f.EventID <= 0 {
 				return f, invalidSubscription
 			}
-		case key == "memberId" && p.Name == assigned:
-			if json.Unmarshal(value, &f.MemberID) != nil || f.MemberID == "" || len(f.MemberID) > 10 || strings.TrimSpace(f.MemberID) != f.MemberID || strings.ContainsRune(f.MemberID, 0) {
+		case key == "assigneeId" && p.Name == assigned:
+			if json.Unmarshal(value, &f.AssigneeID) != nil || !repo.IsUserID(f.AssigneeID) {
 				return f, invalidSubscription
 			}
+			f.AssigneeID = strings.ToLower(f.AssigneeID)
 		case key == "change" && p.Name == assignmentChanged:
 			if json.Unmarshal(value, &f.Status) != nil || !slices.Contains([]string{"gained", "lost"}, f.Status) {
 				return f, invalidSubscription
@@ -146,7 +147,7 @@ func occurrenceFor(row repo.RepairOccurrence) occurrence {
 	case created:
 		e.ID = strconv.FormatInt(row.EventID, 10) // Existing polling clients deduplicate by this ID.
 	case assigned:
-		e.Data["memberId"] = row.MemberID
+		e.Data["assigneeId"] = row.AssigneeID
 	case assignmentChanged:
 		e.Data["change"] = row.Status
 	case reviewed:
@@ -229,7 +230,7 @@ func privateFeed(name string) bool {
 func (a access) canWatch(name string) bool {
 	switch name {
 	case requestUpdated:
-		return a.user.ClientId > 0
+		return a.user.ClientUserID != ""
 	case assignmentChanged, reviewed:
 		return a.user.Id != ""
 	case reviewReady:

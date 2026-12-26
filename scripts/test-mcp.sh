@@ -16,7 +16,7 @@ for i in $(seq 1 60); do
 done
 port=$(docker port "$db" 5432/tcp | cut -d: -f2)
 export MCP_TEST_DB="postgres://postgres:$password@127.0.0.1:$port/saturday_mcp_test?sslmode=disable"
-go test -count=1 -timeout=90s . -run '^TestMCP'
+go test -count=1 -timeout=240s . -run '^TestMCP'
 go test -count=1 -timeout=60s ./internal/mcpserver
 # Explicit fixture IDs do not advance PostgreSQL identity sequences.
 run_sql() {
@@ -25,12 +25,20 @@ run_sql() {
 run_sql <<'SQL'
 SELECT setval(pg_get_serial_sequence('event','number'), max(number)) FROM event;
 SELECT setval(pg_get_serial_sequence('event_log','event_log_id'), max(event_log_id)) FROM event_log;
-INSERT INTO event_photo(event_id,object_key,member_id,gmt_create)
-SELECT id,'migration-photo','1000000001',now() FROM event WHERE number=1;
+INSERT INTO event_photo(event_id,object_key,uploader_id,gmt_create)
+SELECT id,'migration-photo',account_for('alex'),now() FROM event WHERE number=1;
 SQL
 TEST_DB_DATASOURCE="$MCP_TEST_DB" go test -count=1 -timeout=60s ./repo -run '^Test(EventIdentityAndVisibility|CreateEventPhotosChecksCapacityUnderLock)$'
 
 # Exercise both directions against populated tables before discarding the database.
+run_sql < migrations/000025_membership_identity.down.sql
+run_sql < migrations/000024_client_identity.down.sql
+run_sql < migrations/000023_audit_actor.down.sql
+run_sql < migrations/000022_assignment_identity.down.sql
+run_sql < migrations/000021_user_identity_transition.down.sql
+run_sql < migrations/000020_membership_visibility.down.sql
+run_sql < migrations/000019_user_bio.down.sql
+run_sql < migrations/000018_remove_setting.down.sql
 run_sql < migrations/000017_user_display_fields.down.sql
 run_sql < migrations/000016_remove_member_password.down.sql
 run_sql < migrations/000015_mcp_repairs.down.sql

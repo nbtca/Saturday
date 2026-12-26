@@ -6,78 +6,13 @@ nav_order: 3
 ---
 
 # 报修人员
-{: .no_toc}
 
-## 目录
-- [获取指定报修人员](#获取指定报修人员)
-- [获取全部报修人员](#获取全部报修人员)
-- [创建报修人员](#创建报修人员)
-- [创建报修人员Token](#创建报修人员token)
+同一个账号可以同时是报修人和维修成员。报修权限根据登录账号与工单的归属关系判定。用户无需提供数字客户编号。
 
-## 获取指定报修人员
+- 微信登录使用 `POST /clients/token/wechat`，在请求体中提交 code。
+- Logto 登录使用 `POST /clients/token/logto`，在 Authorization 请求头中提交凭据。
+- 使用 `GET /client/events` 查看本人报修，使用 `GET /client/events/{EventId}` 查看详情。
+- 使用 `POST /client/event` 报修。填写机型、问题和联系信息时，请把电话、QQ 等信息仅写入专用字段。机型和问题描述会公开。
+- 对于仍为 open 的本人工单，使用 `PATCH /client/events/{EventId}` 修改，或使用 `DELETE /client/events/{EventId}` 取消。
 
-```
-GET /clients/{clientId}
-```
-
-
-
-## 获取全部报修人员
-
-```
-GET /clients/{clientId}
-```
-
-
-
-## 创建报修人员
-
-```
-POST /client
-```
-
-
-
-## 通过微信创建报修人员Token
-
-该接口接受微信小程序内获取的wx.login.code，并通过code，从微信提供的接口获取用户的openId，若code缺少或微信接口返回错误，则返回相应的错误。在获取到openId后，若已存对应openId的用户，则返回对应的报修人员信息以及令牌，若不存在拥有对应openId的用户，则创建一个相应openId的用户。
-
-```
-POST /clients/token/wechat
-```
-
-
-### 参数
-
-| 名称 | 类型   | in   | 描述          |
-| ---- | ------ | ---- | ------------- |
-| code | String | body | wx.login.code |
-
-
-### 示例
-
-#### 请求
-
-```
-POST /clients/token/wechat
-{
-  "code":"234242342342342432"
-}
-```
-
-#### 响应
-
-```
-{
-  "uid": "6f1f9702-66d6-447b-8e55-5f0c647c8d3a",
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE2NTM0NDMxNjIsImRhdGEiOnsidWlkIjoiNmYxZjk3MDItNjZkNi00NDdiLThlNTUtNWYwYzY0N2M4ZDNhIiwicm9sZSI6InVzZXIifSwiaWF0IjoxNjUzMzU2NzYyfQ.ocAxJGhw6Xt2vt7bwGcMeRPLOQOmaspznyu9aI7G670"
-}
-```
-
-### Http 状态码
-
-| HTTP Status Code | 描述                 |
-| ---------------- | -------------------- |
-| 200              | OK                   |
-| 422              | Unprocessable Entity |
-
+联系方式需通过[工单联系接口](event.md)单独获取。账号关联信息、微信 OpenID 和报修人 UUID 不会随工单返回。

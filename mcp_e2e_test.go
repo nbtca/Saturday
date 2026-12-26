@@ -3,6 +3,8 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -34,36 +36,125 @@ func TestMCPPostgres(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	_, err = db.Exec(`
- INSERT INTO users(logto_id,alias,avatar) VALUES ('alex','Alex','/alex.png'),('kim','Kim','');
+ INSERT INTO users(id,logto_id,alias,avatar) VALUES ('10000000-0000-4000-8000-000000000001','alex','Alex','/alex.png'),('10000000-0000-4000-8000-000000000002','kim','Kim','');
  INSERT INTO member_profile(student_id,user_id,phone,gmt_create,gmt_modified) VALUES
  ('1000000001',account_for('alex'),'5551234',now(),now()),('1000000002',account_for('kim'),'',now(),now());
+ UPDATE member_profile SET visibility='public' WHERE student_id IN ('1000000001','1000000002');
  INSERT INTO user_role(user_id,role_id) VALUES (account_for('alex'),2),(account_for('kim'),4);
  INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('alice'),now(),now()),(account_for('bob'),now(),now());
  INSERT INTO event(number,requester_id,model,problem,assignee_id,phone,gmt_create,gmt_modified,status) VALUES
- (1,account_for('alice'),'Laptop','Screen',member_uuid('1000000001'),'5551234',now(),now(),'accepted'),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now(),'open');
+ (1,account_for('alice'),'Laptop','Screen',account_for('alex'),'5551234',now(),now(),'accepted'),(2,account_for('bob'),'Tablet','Battery',NULL,'5551234',now(),now(),'open');
  INSERT INTO event_log(event_log_id,event_id,description,gmt_create,action) SELECT 1,id,'private notes',now(),'create' FROM event WHERE number=1;`)
 	require.NoError(t, err)
 	t.Run("Home member display fields", func(t *testing.T) {
 		api := router.SetupRouter()
-		type display struct{ MemberID, Alias, Avatar string }
-		want := display{"1000000001", "Alex", "/alex.png"}
+		type display struct{ UserID, Alias, Avatar string }
+		want := display{"10000000-0000-4000-8000-000000000001", "Alex", "/alex.png"}
 		get := func(path string, target any) {
 			t.Helper()
 			res := httptest.NewRecorder()
-			api.ServeHTTP(res, httptest.NewRequest("GET", path, nil))
+			api.ServeHTTP(res, httptest.NewRequest("GET", "/v3"+path, nil))
 			require.Equal(t, 200, res.Code, path)
+			require.NotContains(t, res.Body.String(), "1000000001")
+			require.NotContains(t, res.Body.String(), `"studentId"`)
+			require.NotContains(t, res.Body.String(), `"memberId"`)
 			require.NoError(t, json.Unmarshal(res.Body.Bytes(), target))
 		}
 		var members []display
 		get("/members", &members)
 		require.Contains(t, members, want)
 		var member display
-		get("/members/1000000001", &member)
+		get("/members/"+want.UserID, &member)
 		require.Equal(t, want, member)
-		var event struct{ Member display }
+		var event struct{ Assignee display }
 		get("/events/1", &event)
-		require.Equal(t, want, event.Member)
+		require.Equal(t, want, event.Assignee)
 	})
+	t.Run("REST client compatibility", func(t *testing.T) {
+		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/oidc/me" && r.Header.Get("Authorization") == "Bearer technician" {
+				io.WriteString(w, `{"sub":"alex","roles":["Repair Member"]}`)
+				return
+			}
+			if r.URL.Path != "/oidc/me" || r.Header.Get("Authorization") != "Bearer owner" {
+				http.Error(w, "denied", 401)
+				return
+			}
+			io.WriteString(w, `{"sub":"alice","roles":[]}`)
+		}))
+		defer provider.Close()
+		previous := viper.GetString("logto.endpoint")
+		viper.Set("logto.endpoint", provider.URL)
+		defer viper.Set("logto.endpoint", previous)
+		server := httptest.NewServer(router.SetupRouter())
+		defer server.Close()
+		type display struct{ MemberID, Alias, Avatar string }
+		want := display{"10000000-0000-4000-8000-000000000001", "Alex", "/alex.png"}
+		for _, prefix := range []string{"", "/v2"} {
+			get := func(path, token string, target any) {
+				t.Helper()
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+prefix+path, nil)
+				require.NoError(t, err)
+				if token != "" {
+					req.Header.Set("Authorization", "Bearer "+token)
+				}
+				res, err := server.Client().Do(req)
+				require.NoError(t, err)
+				defer res.Body.Close()
+				require.Equal(t, 200, res.StatusCode, prefix+path)
+				require.NoError(t, json.NewDecoder(res.Body).Decode(target))
+			}
+			var members []display
+			get("/members", "", &members)
+			require.Contains(t, members, want)
+			var member display
+			get("/members/1000000001", "", &member)
+			require.Equal(t, want, member)
+			var event struct {
+				Member display
+				Phone  string
+			}
+			get("/events/1", "", &event)
+			require.Equal(t, want, event.Member)
+			require.Empty(t, event.Phone)
+
+			// Native V2 clients read the nested member and inline contact.
+			var detail struct {
+				Member            display
+				Phone             string
+				ClientID, EventID int64
+				MemberID          string
+			}
+			get("/client/events/1", "owner", &detail)
+			require.EqualValues(t, 1, detail.ClientID)
+			require.EqualValues(t, 1, detail.EventID)
+			require.Equal(t, want, detail.Member)
+			require.Equal(t, "5551234", detail.Phone)
+			var me display
+			get("/member", "technician", &me)
+			require.Equal(t, want, me)
+			detail.Phone = ""
+			detail.MemberID = ""
+			get("/member/events/1", "technician", &detail)
+			require.Equal(t, me.MemberID, detail.MemberID)
+			require.Equal(t, me, detail.Member)
+			require.Equal(t, "5551234", detail.Phone)
+			require.Zero(t, detail.ClientID)
+			for _, key := range []string{"1000000001", me.MemberID} {
+				var tickets []struct {
+					EventID int64
+					Member  display
+				}
+				get("/events?memberId="+key, "", &tickets)
+				require.Len(t, tickets, 1)
+				require.EqualValues(t, 1, tickets[0].EventID)
+				require.Equal(t, me, tickets[0].Member)
+			}
+
+		}
+	})
+	t.Run("Membership lifecycle", func(t *testing.T) { testMembershipLifecycle(t, db) })
+	t.Run("Home browser", testHome)
 	f := newFixture(t)
 	connect := func(sub string) *mcp.ClientSession {
 		return f.connect(t, f.token(t, sub, nil))
@@ -108,10 +199,10 @@ func TestMCPPostgres(t *testing.T) {
 	for _, session := range []*mcp.ClientSession{connect("kim"), legacy, unlinked} {
 		require.NotContains(t, call(session, "get_event", args{"eventId": 1}), "history")
 	}
-	filtered := call(alex, "list_events", args{"status": "accepted", "memberId": "1000000001"})
+	filtered := call(alex, "list_events", args{"status": "accepted", "assigneeId": "10000000-0000-4000-8000-000000000001"})
 	require.Contains(t, filtered, "Laptop")
-	require.Contains(t, filtered, `"memberId":"1000000001"`)
-	require.Contains(t, call(alice, "get_member", args{"memberId": "1000000001"}), `"memberId":"1000000001"`)
+	require.Contains(t, filtered, `"assigneeId":"10000000-0000-4000-8000-000000000001"`)
+	require.Contains(t, call(alice, "get_member", args{"userId": "10000000-0000-4000-8000-000000000001"}), `"userId":"10000000-0000-4000-8000-000000000001"`)
 	for _, name := range []string{"get_profile", "get_my_access"} {
 		require.NotContains(t, call(alex, name, args{}), `"memberId"`)
 	}
@@ -120,7 +211,7 @@ func TestMCPPostgres(t *testing.T) {
 	require.Contains(t, page, "Laptop")
 	require.NotContains(t, page, "Tablet")
 	require.Contains(t, call(alice, "list_members", args{"limit": 1, "offset": 1}), "Kim")
-	require.Contains(t, call(alice, "get_member", args{"memberId": "1000000001"}), "Alex")
+	require.Contains(t, call(alice, "get_member", args{"userId": "10000000-0000-4000-8000-000000000001"}), "Alex")
 	for _, tc := range []struct {
 		s     *mcp.ClientSession
 		name  string
@@ -144,7 +235,7 @@ func TestMCPPostgres(t *testing.T) {
 	_, err = db.Exec("INSERT INTO client_profile(user_id,gmt_create,gmt_modified) VALUES (account_for('bob'),now(),now())")
 	require.Error(t, err)
 	var count int
-	require.NoError(t, db.QueryRow("SELECT count(*) FROM client").Scan(&count))
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM client_profile").Scan(&count))
 	require.Equal(t, 2, count)
 	testRepairFeed(t, f, db)
 	testRepairTransitions(t, f, db)

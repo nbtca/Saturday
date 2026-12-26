@@ -204,7 +204,7 @@ func (h *Webhooks) unsubscribe(ctx context.Context, _ *mcp.ServerSession, p *sub
 	if err != nil {
 		return nil, err
 	}
-	if err = repo.RemoveSubscription(ctx, s.ID, s.OwnerID); err != nil {
+	if err = repo.RemoveSubscription(ctx, s); err != nil {
 		return nil, feedUnavailable
 	}
 	return &unsubscribed{ResultType: "complete"}, nil

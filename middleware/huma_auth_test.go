@@ -176,18 +176,18 @@ func TestHumaAuthMiddleware(t *testing.T) {
 	testCases := []HumaAuthTestCase{
 		{
 			CaseID:        "1.1",
-			Description:   "Valid legacy JWT token with member role",
+			Description:   "Student-number JWT cannot grant member access",
 			Authorization: util.GenToken("member", "2333333333"),
-			ExpectedAuth:  true,
-			ExpectedRole:  "member",
+			ExpectedAuth:  false,
+			ExpectedRole:  "",
 			ShouldFail:    false,
 		},
 		{
 			CaseID:        "1.2",
-			Description:   "Valid legacy JWT token with admin role",
+			Description:   "Student-number JWT cannot grant admin access",
 			Authorization: util.GenToken("admin", "2333333333"),
-			ExpectedAuth:  true,
-			ExpectedRole:  "admin",
+			ExpectedAuth:  false,
+			ExpectedRole:  "",
 			ShouldFail:    false,
 		},
 		{

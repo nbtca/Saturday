@@ -22,8 +22,12 @@ func TestEventIdentityAndVisibility(t *testing.T) {
 	db = sqlx.MustConnect("postgres", dsn)
 	sq = squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
 	defer func() { db.Close(); db, sq = previousDB, previousBuilder }()
-	e := model.Event{ClientId: 1, Status: util.Open}
-	initial := model.EventLog{Action: "create", ToStatus: util.Open, Actor: model.Identity{Role: "client", ClientId: 1}}
+	var owner string
+	require.NoError(t, db.Get(&owner, "SELECT user_id FROM client_profile LIMIT 1"))
+	var admin string
+	require.NoError(t, db.Get(&admin, "SELECT user_id FROM member_profile LIMIT 1"))
+	e := model.Event{RequesterID: owner, Status: util.Open}
+	initial := model.EventLog{Action: "create", ToStatus: util.Open, Actor: model.Identity{Role: "client", ClientUserID: owner}}
 	require.NoError(t, CreateEvent(&e, &initial))
 	defer func() {
 		for _, table := range []string{"event_photo", "event_log", "repair_journal"} {
@@ -42,7 +46,7 @@ func TestEventIdentityAndVisibility(t *testing.T) {
 
 	// A failing log write must roll back the state change and journal row.
 	e.Status = util.Accepted
-	change := model.EventLog{Action: "invalid", FromStatus: util.Open, ToStatus: util.Accepted}
+	change := model.EventLog{Actor: model.Identity{Id: admin, Role: "member"}, Action: "invalid", FromStatus: util.Open, ToStatus: util.Accepted}
 	require.Error(t, UpdateEvent(&e, &change))
 	loaded, err = GetEventByKey(e.ID)
 	require.NoError(t, err)
@@ -52,8 +56,8 @@ func TestEventIdentityAndVisibility(t *testing.T) {
 	require.NoError(t, CreateEventPhotos(e.Number, []model.EventPhoto{{ObjectKey: "photo", GmtCreate: e.GmtCreate}}, func(string, int) error { return nil }))
 	count, err := CountEvents(EventFilter{Status: []string{util.Accepted}})
 	require.NoError(t, err)
-	require.NoError(t, SetEventDeleted(e.ID, "1000000001", true))
-	require.ErrorIs(t, SetEventDeleted(number, "1000000001", true), sql.ErrNoRows)
+	require.NoError(t, SetEventDeleted(e.ID, admin, true))
+	require.ErrorIs(t, SetEventDeleted(number, admin, true), sql.ErrNoRows)
 	for _, key := range []string{e.ID, number} {
 		_, err = GetEventByKey(key)
 		require.ErrorIs(t, err, sql.ErrNoRows)
@@ -70,7 +74,7 @@ func TestEventIdentityAndVisibility(t *testing.T) {
 	rows, err := RepairOccurrences(t.Context(), filter, 0, head, 10)
 	require.NoError(t, err)
 	require.Empty(t, rows)
-	require.NoError(t, SetEventDeleted(number, "1000000001", false))
+	require.NoError(t, SetEventDeleted(number, admin, false))
 	loaded, err = GetEventByKey(e.ID)
 	require.NoError(t, err)
 	require.Equal(t, util.Accepted, loaded.Status)

@@ -2,33 +2,12 @@ package dto
 
 import model "github.com/nbtca/saturday/model"
 
-type MemberId struct {
-	MemberId string `uri:"MemberId" json:"memberId" binding:"required,len=10,numeric"`
-}
-
 type CreateMemberRequest struct {
-	MemberId string `uri:"MemberId" json:"memberId" binding:"required,len=10,numeric"`
-	LogtoId  string `json:"logtoId" binding:"omitempty"`
-	Name     string `json:"name" binding:"required,min=2,max=4"`
-	Section  string `json:"section" binding:"required,section"`
-	Alias    string `json:"alias" binding:"omitempty,max=20"`
-	Avatar   string `json:"avatar" binding:"omitempty,max=255"`
-	Profile  string `json:"profile" binding:"omitempty,max=1000"`
-	Phone    string `json:"phone" binding:"omitempty,len=11,numeric"`
-	QQ       string `json:"qq" binding:"omitempty,min=5,max=20,numeric"`
-	Role     string `json:"role" binding:"required"`
-}
-
-type CreateMemberWithLogtoRequest struct {
-	MemberId string `uri:"MemberId" json:"memberId" binding:"required,len=10,numeric"`
-	LogtoId  string `json:"logtoId" binding:"omitempty"`
-	Name     string `json:"name" binding:"required,min=2,max=4"`
-	Section  string `json:"section" binding:"required,section"`
-	Alias    string `json:"alias" binding:"omitempty,max=20"`
-	Avatar   string `json:"avatar" binding:"omitempty,max=255"`
-	Profile  string `json:"profile" binding:"omitempty,max=1000"`
-	Phone    string `json:"phone" binding:"omitempty,len=11,numeric"`
-	QQ       string `json:"qq" binding:"omitempty,min=5,max=20,numeric"`
+	UserID    string `json:"userId" format:"uuid"`
+	StudentID string `json:"studentId" pattern:"^[0-9]{10}$"`
+	Name      string `json:"name" minLength:"1" maxLength:"20"`
+	Section   string `json:"section" minLength:"1" maxLength:"20"`
+	Role      string `json:"role" enum:"member,admin"`
 }
 
 type CreateMemberTokenResponse struct {
@@ -37,27 +16,23 @@ type CreateMemberTokenResponse struct {
 }
 
 type UpdateMemberBasicRequest struct {
-	MemberId string `uri:"MemberId" json:"memberId" binding:"required,len=10,numeric"`
-	Name     string `json:"name" binding:"omitempty,min=2,max=4"`
-	Section  string `json:"section" binding:"omitempty,section"`
-	Role     string `json:"role" binding:"omitempty"`
+	Name     string `json:"name,omitempty" maxLength:"20"`
+	Section  string `json:"section,omitempty" maxLength:"20"`
+	Role     string `json:"role,omitempty" enum:"member,admin,member_inactive,admin_inactive"`
+	JoinYear *int   `json:"joinYear,omitempty" minimum:"1900" maximum:"9999"`
 }
 
 type UpdateMemberRequest struct {
-	MemberId string
-	Alias    string `json:"alias" binding:"omitempty,max=20"`
-	Avatar   string `json:"avatar" binding:"omitempty,max=255"`
-	Profile  string `json:"profile" binding:"omitempty,max=1000"`
-	Phone    string `json:"phone" binding:"omitempty,len=11,numeric"`
-	QQ       string `json:"qq" binding:"omitempty,min=5,max=20,numeric"`
+	Visibility string  `json:"visibility,omitempty" enum:"public,members,private"`
+	Phone      *string `json:"phone,omitempty" maxLength:"11"`
+	QQ         *string `json:"qq,omitempty" maxLength:"20"`
 }
 
 type ActivateMemberRequest struct {
-	MemberId string
-	Alias    string `json:"alias" binding:"omitempty,max=20"`
-	Profile  string `json:"profile" binding:"omitempty,max=1000"`
-	Phone    string `json:"phone" binding:"omitempty,len=11,numeric"`
-	QQ       string `json:"qq" binding:"omitempty,min=5,max=20,numeric"`
+	Alias string `json:"alias,omitempty" maxLength:"20"`
+	Bio   string `json:"bio,omitempty" maxLength:"1000"`
+	Phone string `json:"phone,omitempty" maxLength:"11"`
+	QQ    string `json:"qq,omitempty" maxLength:"20"`
 }
 
 type UpdateAvatarRequest struct {

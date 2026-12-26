@@ -71,7 +71,7 @@ function element(tag, text) {
 function render() {
   const term = search.value.trim().toLowerCase();
   const rows = repairs.filter(r =>
-    ["#" + r.eventId, r.model, r.problem, r.status, statusLabel(r.status), r.memberId].join(" ").toLowerCase().includes(term));
+    ["#" + r.eventId, r.model, r.problem, r.status, statusLabel(r.status), r.assigneeId].join(" ").toLowerCase().includes(term));
   count.textContent = rows.length + " / " + repairs.length;
   const expanded = new Set(Array.from(main.querySelectorAll("details[open]"), el => el.dataset.id));
   message(main, rows.length ? "" : repairs.length ? "noMatches" : "empty");
@@ -87,7 +87,7 @@ function render() {
     title.append(device, status);
     card.append(title, element("p", r.problem),
       element("footer", t("updated", {
-        assignee: r.memberId ? t("member", { id: r.memberId }) : t("unassigned"),
+        assignee: r.assigneeId ? t("member", { id: r.assigneeId }) : t(r.status === "open" ? "unassigned" : "undisclosed"),
         date: formatDate(r.updated)
       })));
     main.append(card);

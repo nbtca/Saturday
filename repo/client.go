@@ -10,8 +10,13 @@ import (
 	"github.com/Masterminds/squirrel"
 )
 
+func clientStatement() squirrel.SelectBuilder {
+	return sq.Select("c.user_id", "c.openid", "c.gmt_create", "c.gmt_modified", "coalesce(u.logto_id,'') AS logto_id").
+		From("client_profile c").Join("users u ON u.id=c.user_id")
+}
+
 func GetClientByOpenId(openId string) (model.Client, error) {
-	statement, args, _ := sq.Select("*").From("client").Where(squirrel.Eq{"openid": openId}).ToSql()
+	statement, args, _ := clientStatement().Where(squirrel.Eq{"openid": openId}).ToSql()
 	client := model.Client{}
 	if err := db.Get(&client, statement, args...); err != nil {
 		if err == sql.ErrNoRows {
@@ -23,7 +28,7 @@ func GetClientByOpenId(openId string) (model.Client, error) {
 }
 
 func GetClientByLogtoId(logtoId string) (model.Client, error) {
-	statement, args, _ := sq.Select("*").From("client").Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
+	statement, args, _ := clientStatement().Where(squirrel.Eq{"logto_id": logtoId}).ToSql()
 	client := model.Client{}
 	if err := db.Get(&client, statement, args...); err != nil {
 		if err == sql.ErrNoRows {
@@ -34,8 +39,8 @@ func GetClientByLogtoId(logtoId string) (model.Client, error) {
 	return client, nil
 }
 
-func GetClientById(clientId int64) (model.Client, error) {
-	statement, args, _ := sq.Select("*").From("client").Where(squirrel.Eq{"client_id": clientId}).ToSql()
+func GetClientByUserID(clientUserID string) (model.Client, error) {
+	statement, args, _ := clientStatement().Where(squirrel.Eq{"c.user_id": clientUserID}).ToSql()
 	client := model.Client{}
 	if err := db.Get(&client, statement, args...); err != nil {
 		if err == sql.ErrNoRows {
@@ -52,7 +57,7 @@ func CreateClient(client *model.Client) error {
 	err := db.QueryRow(`INSERT INTO client_profile (openid, user_id, gmt_create, gmt_modified)
         VALUES ($1, account_for($2), $3, $3)
         ON CONFLICT (user_id) DO UPDATE SET user_id = excluded.user_id
-        RETURNING client_id`, client.OpenId, client.LogtoId, time.Now()).Scan(&client.ClientId)
+        RETURNING user_id`, client.OpenId, client.LogtoId, time.Now()).Scan(&client.UserID)
 	if err != nil {
 		return err
 	}
@@ -60,10 +65,10 @@ func CreateClient(client *model.Client) error {
 }
 
 // FindAccountLinks only resolves existing profiles. A role never grants ownership.
-func FindAccountLinks(subject string) (string, int64, error) {
+func FindAccountLinks(subject string) (string, string, error) {
 	var member sql.NullString
-	var client sql.NullInt64
-	err := db.QueryRow(`SELECT CASE WHEN r.role IN ('member','admin') THEN p.student_id END, c.client_id
+	var client sql.NullString
+	err := db.QueryRow(`SELECT CASE WHEN p.deleted_at IS NULL AND r.role IN ('member','admin') THEN p.user_id END, c.user_id
 		FROM users u
 		LEFT JOIN client_profile c ON c.user_id = u.id
 		LEFT JOIN member_profile p ON p.user_id = u.id
@@ -71,7 +76,7 @@ func FindAccountLinks(subject string) (string, int64, error) {
 		LEFT JOIN role r ON r.role_id = ur.role_id
 		WHERE u.logto_id = $1`, subject).Scan(&member, &client)
 	if err == sql.ErrNoRows {
-		return "", 0, nil
+		return "", "", nil
 	}
-	return member.String, client.Int64, err
+	return member.String, client.String, err
 }

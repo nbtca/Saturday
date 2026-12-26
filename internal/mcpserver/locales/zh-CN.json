@@ -11,6 +11,7 @@
   "listError": "无法加载维修工单。",
   "repair": "维修工单",
   "member": "维修成员 {id}",
+  "undisclosed": "未显示维修成员",
   "unassigned": "暂未分配",
   "updated": "{assignee} · 更新于 {date}",
   "status.open": "待接单",
