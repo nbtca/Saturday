@@ -94,6 +94,14 @@ func TestIdentityMigration(t *testing.T) {
 	check("alias='Updated' AND avatar='/new.png' FROM member_profile WHERE student_id='1000000002'")
 	require.NoError(t, migrate("000017*.up.sql"))
 
+	require.NoError(t, migrate("000018*.up.sql"))
+	check("to_regclass('public.setting') IS NULL")
+	require.NoError(t, migrate("000018*.down.sql"))
+	db.MustExec("INSERT INTO public.setting DEFAULT VALUES")
+	check("setting='' FROM public.setting")
+	require.NoError(t, migrate("000018*.up.sql"))
+	check("to_regclass('public.setting') IS NULL")
+
 	client := model.Client{LogtoId: "bind"}
 	require.NoError(t, CreateClient(&client))
 	retry := model.Client{LogtoId: client.LogtoId}
