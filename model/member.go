@@ -113,16 +113,20 @@ type Role struct {
 }
 
 type PublicMember struct {
-	GmtCreate   string `json:"-"`
-	GmtModified string `json:"-"`
-	UserID      string `json:"userId" format:"uuid"`
-	JoinYear    *int   `json:"joinYear,omitempty"`
-	Alias       string `json:"alias"`
-	Avatar      string `json:"avatar"`
-	Bio         string `json:"bio"`
-	Role        string `json:"role"`
+	// Keep this private so neither V3 nor MCP can serialize the V2 identifier.
+	legacyMemberID string
+	GmtCreate      string `json:"-"`
+	GmtModified    string `json:"-"`
+	UserID         string `json:"userId" format:"uuid"`
+	JoinYear       *int   `json:"joinYear,omitempty"`
+	Alias          string `json:"alias"`
+	Avatar         string `json:"avatar"`
+	Bio            string `json:"bio"`
+	Role           string `json:"role"`
 }
 
+func (m PublicMember) V2MemberID() string { return m.legacyMemberID }
+
 func CreatePublicMember(m Member) PublicMember {
-	return PublicMember{GmtCreate: m.GmtCreate, GmtModified: m.GmtModified, UserID: m.UserID, JoinYear: m.JoinYear, Alias: m.Alias, Avatar: m.Avatar, Bio: m.Bio, Role: m.Role}
+	return PublicMember{legacyMemberID: m.StudentID, GmtCreate: m.GmtCreate, GmtModified: m.GmtModified, UserID: m.UserID, JoinYear: m.JoinYear, Alias: m.Alias, Avatar: m.Avatar, Bio: m.Bio, Role: m.Role}
 }

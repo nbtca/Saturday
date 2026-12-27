@@ -43,7 +43,7 @@ func projectList[A, B any](convert func(context.Context, A) (B, error)) func(con
 }
 
 func legacyMember(_ context.Context, m model.Member) (v2.Member, error) {
-	return v2.Member{MemberId: m.UserID, Alias: m.Alias, Avatar: m.Avatar, Profile: m.Bio, Name: m.Name, Role: m.Role, Phone: m.Phone, QQ: m.QQ, Section: m.Section, NotificationPreferences: m.NotificationPreferences, GmtCreate: m.GmtCreate, GmtModified: m.GmtModified, LogtoId: m.LogtoId, GithubId: m.GithubId, CreatedBy: m.CreatorID}, nil
+	return v2.Member{MemberId: m.StudentID, Alias: m.Alias, Avatar: m.Avatar, Profile: m.Bio, Name: m.Name, Role: m.Role, Phone: m.Phone, QQ: m.QQ, Section: m.Section, NotificationPreferences: m.NotificationPreferences, GmtCreate: m.GmtCreate, GmtModified: m.GmtModified, LogtoId: m.LogtoId, GithubId: m.GithubId, CreatedBy: m.CreatorID}, nil
 }
 
 func legacyMemberToken(ctx context.Context, t dto.CreateMemberTokenResponse) (v2.CreateMemberTokenResponse, error) {
@@ -60,7 +60,7 @@ func legacyClientToken(ctx context.Context, t dto.ClientTokenResponse) (v2.Clien
 }
 
 func legacyPublicMember(_ context.Context, m model.PublicMember) (v2.PublicMember, error) {
-	return v2.PublicMember{MemberId: m.UserID, Alias: m.Alias, Avatar: m.Avatar, Profile: m.Bio, Role: m.Role, GmtCreate: m.GmtCreate, GmtModified: m.GmtModified}, nil
+	return v2.PublicMember{MemberId: m.V2MemberID(), Alias: m.Alias, Avatar: m.Avatar, Profile: m.Bio, Role: m.Role, GmtCreate: m.GmtCreate, GmtModified: m.GmtModified}, nil
 }
 
 func legacyDisplay(ctx context.Context, m *model.PublicMember) *v2.PublicMember {
@@ -71,19 +71,39 @@ func legacyDisplay(ctx context.Context, m *model.PublicMember) *v2.PublicMember 
 	return &d
 }
 
-func legacyLogs(logs []model.EventLog, assigned, closed string) []v2.EventLog {
+// Translate only identities already visible on this ticket. Actor and
+// uploader IDs are UUIDs internally, even for V2 requests.
+type ticketMembers struct {
+	assigneeID, assigneeNumber string
+	closerID, closerNumber     string
+}
+
+func (m ticketMembers) number(id string) string {
+	switch {
+	case id == "":
+		return ""
+	case id == m.assigneeID:
+		return m.assigneeNumber
+	case id == m.closerID:
+		return m.closerNumber
+	default:
+		return ""
+	}
+}
+
+func legacyLogs(logs []model.EventLog, members ticketMembers) []v2.EventLog {
 	result := make([]v2.EventLog, len(logs))
 	for i, l := range logs {
 		result[i] = v2.EventLog{EventLogId: l.EventLogId, Description: l.Description, Action: l.Action, GmtCreate: l.GmtCreate}
-		if l.ActorRole != "client" && (l.ActorID == assigned || l.ActorID == closed) {
-			result[i].MemberId = l.ActorID
+		if l.ActorRole == "member" || l.ActorRole == "admin" {
+			result[i].MemberId = members.number(l.ActorID)
 		}
 	}
 	return result
 }
 
 func legacyPublicEvent(ctx context.Context, e model.PublicEvent) (v2.PublicEvent, error) {
-	return v2.PublicEvent{ID: e.ID, Number: e.Number, EventId: e.EventId, Model: e.Model, Problem: e.Problem, Member: legacyDisplay(ctx, e.Assignee), ClosedByMember: legacyDisplay(ctx, e.ClosedByMember), Status: e.Status, Logs: legacyLogs(e.Logs, "", ""), Size: e.Size, GithubIssueId: e.GithubIssueId, GithubIssueNumber: e.GithubIssueNumber, GmtCreate: e.GmtCreate, GmtModified: e.GmtModified}, nil
+	return v2.PublicEvent{ID: e.ID, Number: e.Number, EventId: e.EventId, Model: e.Model, Problem: e.Problem, Member: legacyDisplay(ctx, e.Assignee), ClosedByMember: legacyDisplay(ctx, e.ClosedByMember), Status: e.Status, Logs: legacyLogs(e.Logs, ticketMembers{}), Size: e.Size, GithubIssueId: e.GithubIssueId, GithubIssueNumber: e.GithubIssueNumber, GmtCreate: e.GmtCreate, GmtModified: e.GmtModified}, nil
 }
 
 func legacyEvent(ctx context.Context, e model.Event) (v2.Event, error) {
@@ -117,11 +137,13 @@ func legacyEvents(ctx context.Context, events []model.Event) ([]v2.Event, error)
 func legacyDetail(ctx context.Context, e model.Event, viewer model.Identity, clientID int64) v2.Event {
 	out := v2.Event{ID: e.ID, Number: e.Number, EventId: e.EventId, Model: e.Model, Problem: e.Problem, Member: legacyDisplay(ctx, e.Member), ClosedByMember: legacyDisplay(ctx, e.ClosedByMember), Status: e.Status, Size: e.Size, GithubIssueId: e.GithubIssueId, GithubIssueNumber: e.GithubIssueNumber, GmtCreate: e.GmtCreate, GmtModified: e.GmtModified}
 	// Native apps compare /member with the ticket to enable technician actions.
-	if out.Member != nil || (viewer.Id != "" && viewer.Id == e.AssigneeID) {
-		out.MemberId = e.AssigneeID
+	if out.Member != nil {
+		out.MemberId = out.Member.MemberId
+	} else if viewer.Id != "" && viewer.Id == e.AssigneeID && viewer.Member.UserID == viewer.Id {
+		out.MemberId = viewer.Member.StudentID
 	}
 	if out.ClosedByMember != nil {
-		out.ClosedBy = e.CloserID
+		out.ClosedBy = out.ClosedByMember.MemberId
 	}
 	owner := viewer.ClientUserID != "" && viewer.ClientUserID == e.RequesterID
 	if owner {
@@ -132,13 +154,12 @@ func legacyDetail(ctx context.Context, e model.Event, viewer model.Identity, cli
 		out.QQ = e.QQ
 		out.ContactPreference = e.ContactPreference
 	}
-	out.Logs = legacyLogs(e.Logs, out.MemberId, out.ClosedBy)
+	members := ticketMembers{assigneeID: e.AssigneeID, assigneeNumber: out.MemberId, closerID: e.CloserID, closerNumber: out.ClosedBy}
+	out.Logs = legacyLogs(e.Logs, members)
 	out.Photos = make([]v2.EventPhoto, len(e.Photos))
 	for i, p := range e.Photos {
 		out.Photos[i] = v2.EventPhoto{PhotoId: p.PhotoId, Url: p.Url, GmtCreate: p.GmtCreate}
-		if p.UploaderID == out.MemberId || p.UploaderID == out.ClosedBy {
-			out.Photos[i].MemberId = p.UploaderID
-		}
+		out.Photos[i].MemberId = members.number(p.UploaderID)
 	}
 	return out
 }

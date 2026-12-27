@@ -23,6 +23,6 @@ See the [deployment runbook](user-identity.md), [REST projections](../model/even
 
 ## V2 compatibility
 
-Both the unprefixed and /v2 routes use the same legacy types. Treat memberId as an opaque string. It now contains the user UUID so the member and ticket agree without publishing student numbers. Existing ten-digit lookup keys are accepted subject to visibility. Profile maps to bio. Private member and token responses retain legacy provider fields.
+Both the unprefixed and /v2 routes use the same legacy types. V2 retains the ten-digit student number as memberId for existing clients. This exposes the student number of every public member in the directory and on associated tickets, including through unprefixed routes. Visibility still applies. V3 and MCP use UUIDs for these public identities. Profile maps to bio. Private member and token responses retain legacy provider fields.
 
 Public repairs omit contact fields and use zero for clientId. Private responses return the numeric clientId only to the owner. The owner and the current technician on accepted or committed work receive inline contact fields. Review privileges alone do not grant contact access. V2 may include the visible assignee and closer IDs in private history and photo metadata.

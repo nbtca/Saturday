@@ -89,7 +89,7 @@ func TestMCPPostgres(t *testing.T) {
 		server := httptest.NewServer(router.SetupRouter())
 		defer server.Close()
 		type display struct{ MemberID, Alias, Avatar string }
-		want := display{"10000000-0000-4000-8000-000000000001", "Alex", "/alex.png"}
+		want := display{"1000000001", "Alex", "/alex.png"}
 		for _, prefix := range []string{"", "/v2"} {
 			get := func(path, token string, target any) {
 				t.Helper()
@@ -110,6 +110,8 @@ func TestMCPPostgres(t *testing.T) {
 			var member display
 			get("/members/1000000001", "", &member)
 			require.Equal(t, want, member)
+			// Existing Home derives the cohort from these two digits.
+			require.Equal(t, "2000", "20"+member.MemberID[1:3])
 			var event struct {
 				Member display
 				Phone  string
@@ -140,7 +142,7 @@ func TestMCPPostgres(t *testing.T) {
 			require.Equal(t, me, detail.Member)
 			require.Equal(t, "5551234", detail.Phone)
 			require.Zero(t, detail.ClientID)
-			for _, key := range []string{"1000000001", me.MemberID} {
+			for _, key := range []string{me.MemberID, "10000000-0000-4000-8000-000000000001"} {
 				var tickets []struct {
 					EventID int64
 					Member  display
