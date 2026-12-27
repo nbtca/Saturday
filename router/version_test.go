@@ -20,6 +20,18 @@ func TestRESTVersions(t *testing.T) {
 	}
 	require.JSONEq(t, get("/openapi.json"), get("/v2/openapi.json"))
 	require.Equal(t, get("/docs"), get("/v2/docs"))
+	for _, pair := range [][3]string{
+		{"Event", "member", "assignee"}, {"Member", "memberId", "userId"}, {"PublicMember", "profile", "bio"}, {"PublicEvent", "clientId", "availableActions"},
+	} {
+		var legacy, current struct{ Properties map[string]json.RawMessage }
+		require.NoError(t, json.Unmarshal([]byte(get("/v2/schemas/"+pair[0]+".json")), &legacy))
+		require.NoError(t, json.Unmarshal([]byte(get("/v3/schemas/"+pair[0]+".json")), &current))
+		require.Contains(t, legacy.Properties, pair[1])
+		require.NotContains(t, legacy.Properties, pair[2])
+		require.Contains(t, current.Properties, pair[2])
+		require.NotContains(t, current.Properties, pair[1])
+	}
+
 	for _, v := range []struct{ prefix, version string }{{"/v2", "2.0.0"}, {"/v3", "3.0.0-preview.1"}} {
 		t.Run(v.prefix, func(t *testing.T) {
 			var spec struct {
@@ -49,7 +61,7 @@ func TestRESTVersions(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ method, path string }{
-		{"GET", "/v4/events"}, {"GET", "/v2/v3/ping"}, {"GET", "/v3/v2/ping"},
+		{"GET", "/v2/me"}, {"GET", "/v2/events/1/contact"}, {"GET", "/v4/events"}, {"GET", "/v2/v3/ping"}, {"GET", "/v3/v2/ping"},
 		{"POST", "/v2/webhook"}, {"POST", "/v3/mcp"},
 	} {
 		w := httptest.NewRecorder()

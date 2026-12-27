@@ -126,18 +126,7 @@ func newREST(prefix, version string, register func(huma.API)) http.Handler {
 	return r
 }
 
-func registerV2(api huma.API) {
-	registerShared(api)
-}
-
-// V3 starts with the existing contract. Move divergent operations out of
-// registerShared and register their handlers independently in each version.
-func registerV3(api huma.API) {
-	registerShared(api)
-}
-
 func registerShared(api huma.API) {
-	// Public endpoints (no authentication required)
 	huma.Register(api, huma.Operation{
 		OperationID: "ping",
 		Method:      http.MethodGet,
@@ -152,9 +141,54 @@ func registerShared(api huma.API) {
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "soft-delete-event", Method: http.MethodDelete, Path: "/admin/events/{EventId}",
+		Summary: "Soft delete a repair", Tags: []string{"Event", "Admin"},
+	}, EventRouterApp.DeleteEvent)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "restore-event", Method: http.MethodPost, Path: "/admin/events/{EventId}/restore",
+		Summary: "Restore a soft-deleted repair", Tags: []string{"Event", "Admin"},
+	}, EventRouterApp.RestoreEvent)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "get-notification-preferences",
+		Method:      http.MethodGet,
+		Path:        "/member/notification-preferences",
+		Summary:     "Get member notification preferences",
+		Tags:        []string{"Member", "Private"},
+	}, MemberRouterApp.GetNotificationPreferences)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "update-notification-preferences",
+		Method:      http.MethodPut,
+		Path:        "/member/notification-preferences",
+		Summary:     "Update member notification preferences",
+		Tags:        []string{"Member", "Private"},
+	}, MemberRouterApp.UpdateNotificationPreferences)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "invite-repair-member",
+		Method:      http.MethodPost,
+		Path:        "/member-invitations",
+		Summary:     "Email a repair team invitation",
+		Tags:        []string{"Member", "Admin"},
+	}, MemberRouterApp.Invite)
+
+	huma.Register(api, huma.Operation{
+		OperationID: "export-events-xlsx",
+		Method:      http.MethodGet,
+		Path:        "/events/xlsx",
+		Summary:     "Export events to XLSX",
+		Tags:        []string{"Event", "Admin"},
+	}, EventRouterApp.ExportEventsToXlsx)
+}
+
+func registerV3(api huma.API) {
+	registerShared(api)
+	huma.Register(api, huma.Operation{
 		OperationID: "get-public-member",
 		Method:      http.MethodGet,
-		Path:        "/members/{MemberId}",
+		Path:        "/members/{userId}",
 		Summary:     "Get a public member by id",
 		Tags:        []string{"Member", "Public"},
 	}, MemberRouterApp.GetPublicMemberById)
@@ -191,6 +225,8 @@ func registerShared(api huma.API) {
 		Tags:        []string{"Event", "Public"},
 	}, EventRouterApp.GetPublicEventById)
 
+	huma.Register(api, huma.Operation{OperationID: "get-repair-contact", Method: http.MethodGet, Path: "/events/{EventId}/contact", Tags: []string{"Event", "Private"}}, repairContact)
+
 	huma.Register(api, huma.Operation{
 		OperationID: "get-public-event-by-page",
 		Method:      http.MethodGet,
@@ -199,16 +235,6 @@ func registerShared(api huma.API) {
 		Tags:        []string{"Event", "Public"},
 	}, EventRouterApp.GetPublicEventByPage)
 
-	huma.Register(api, huma.Operation{
-		OperationID: "soft-delete-event", Method: http.MethodDelete, Path: "/admin/events/{EventId}",
-		Summary: "Soft delete a repair", Tags: []string{"Event", "Admin"},
-	}, EventRouterApp.DeleteEvent)
-	huma.Register(api, huma.Operation{
-		OperationID: "restore-event", Method: http.MethodPost, Path: "/admin/events/{EventId}/restore",
-		Summary: "Restore a soft-deleted repair", Tags: []string{"Event", "Admin"},
-	}, EventRouterApp.RestoreEvent)
-
-	// Client authenticated endpoints
 	huma.Register(api, huma.Operation{
 		OperationID: "create-token-via-logto",
 		Method:      http.MethodPost,
@@ -257,7 +283,18 @@ func registerShared(api huma.API) {
 		Tags:        []string{"Event", "Client"},
 	}, EventRouterApp.Cancel)
 
-	// Member authenticated endpoints
+	huma.Register(api, huma.Operation{OperationID: "get-me", Method: http.MethodGet, Path: "/me", Tags: []string{"User"}}, getMe)
+
+	huma.Register(api, huma.Operation{OperationID: "patch-me", Method: http.MethodPatch, Path: "/me", Tags: []string{"User"}}, patchMe)
+
+	huma.Register(api, huma.Operation{OperationID: "accept-invitation", Method: http.MethodPut, Path: "/member-invitations/accept", Tags: []string{"Member", "Private"}}, acceptInvitation)
+
+	huma.Register(api, huma.Operation{OperationID: "patch-member", Method: http.MethodPatch, Path: "/member", Tags: []string{"Member", "Private"}}, MemberRouterApp.Update)
+
+	huma.Register(api, huma.Operation{OperationID: "delete-membership", Method: http.MethodDelete, Path: "/members/{userId}", Tags: []string{"Member", "Admin"}}, deleteMembership)
+
+	huma.Register(api, huma.Operation{OperationID: "restore-membership", Method: http.MethodPost, Path: "/members/{userId}/restore", Tags: []string{"Member", "Admin"}}, restoreMembership)
+
 	huma.Register(api, huma.Operation{
 		OperationID: "activate-member",
 		Method:      http.MethodPatch,
@@ -289,22 +326,6 @@ func registerShared(api huma.API) {
 		Summary:     "Update member avatar",
 		Tags:        []string{"Member", "Private"},
 	}, MemberRouterApp.UpdateAvatar)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "get-notification-preferences",
-		Method:      http.MethodGet,
-		Path:        "/member/notification-preferences",
-		Summary:     "Get member notification preferences",
-		Tags:        []string{"Member", "Private"},
-	}, MemberRouterApp.GetNotificationPreferences)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "update-notification-preferences",
-		Method:      http.MethodPut,
-		Path:        "/member/notification-preferences",
-		Summary:     "Update member notification preferences",
-		Tags:        []string{"Member", "Private"},
-	}, MemberRouterApp.UpdateNotificationPreferences)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "get-member-events",
@@ -388,34 +409,9 @@ func registerShared(api huma.API) {
 	}, EventRouterApp.DeletePhoto)
 
 	huma.Register(api, huma.Operation{
-		OperationID: "invite-repair-member",
-		Method:      http.MethodPost,
-		Path:        "/member-invitations",
-		Summary:     "Email a repair team invitation",
-		Tags:        []string{"Member", "Admin"},
-	}, MemberRouterApp.Invite)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "provision-repair-member",
-		Method:      http.MethodPut,
-		Path:        "/member-invitations/accept/{MemberId}",
-		Summary:     "Accept a repair team invitation",
-		Tags:        []string{"Member", "Private"},
-	}, MemberRouterApp.Provision)
-
-	// Admin authenticated endpoints
-	huma.Register(api, huma.Operation{
-		OperationID: "create-members",
-		Method:      http.MethodPost,
-		Path:        "/members",
-		Summary:     "Create multiple members",
-		Tags:        []string{"Member", "Admin"},
-	}, MemberRouterApp.CreateMany)
-
-	huma.Register(api, huma.Operation{
 		OperationID: "create-member",
 		Method:      http.MethodPost,
-		Path:        "/members/{MemberId}",
+		Path:        "/members",
 		Summary:     "Create member",
 		Tags:        []string{"Member", "Admin"},
 	}, MemberRouterApp.Create)
@@ -431,18 +427,10 @@ func registerShared(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "update-member-basic",
 		Method:      http.MethodPatch,
-		Path:        "/members/{MemberId}",
+		Path:        "/members/{userId}",
 		Summary:     "Update member basic info",
 		Tags:        []string{"Member", "Admin"},
 	}, MemberRouterApp.UpdateBasic)
-
-	huma.Register(api, huma.Operation{
-		OperationID: "export-events-xlsx",
-		Method:      http.MethodGet,
-		Path:        "/events/xlsx",
-		Summary:     "Export events to XLSX",
-		Tags:        []string{"Event", "Admin"},
-	}, EventRouterApp.ExportEventsToXlsx)
 
 	huma.Register(api, huma.Operation{
 		OperationID: "reject-commit-event",

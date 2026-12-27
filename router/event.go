@@ -22,25 +22,38 @@ type EventRouter struct {
 }
 
 func (EventRouter) GetPublicEventById(c context.Context, input *EventPathInput) (*util.CommonResponse[model.PublicEvent], error) {
-	event, err := service.EventServiceApp.GetPublicEventById(input.EventId)
+	viewer, err := repairViewer(c)
+	if err != nil {
+		return nil, err
+	}
+	event, err := service.EventServiceApp.GetPublicEventById(input.EventId, viewer)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 	return util.MakeCommonResponse(event), nil
 }
 
-func (EventRouter) GetPublicEventByPage(c context.Context, input *struct {
+type PublicEventsInput struct {
 	dto.PageRequest
-	Status   []string `query:"status"`
-	Order    string   `query:"order" default:"ASC"`
-	MemberId string   `query:"memberId" maxLength:"10" doc:"Only events assigned to this member"`
-}) (*util.CommonResponse[[]model.PublicEvent], error) {
+	Status     []string `query:"status"`
+	Order      string   `query:"order" default:"ASC"`
+	AssigneeID string   `query:"assigneeId" format:"uuid"`
+}
+
+func (EventRouter) GetPublicEventByPage(c context.Context, input *PublicEventsInput) (*util.CommonResponse[[]model.PublicEvent], error) {
+	viewer, err := repairViewer(c)
+	if err != nil {
+		return nil, err
+	}
+	if input.AssigneeID != "" && !repo.IsUserID(input.AssigneeID) {
+		return nil, huma.Error422UnprocessableEntity("invalid assignee")
+	}
 	filter := repo.EventFilter{
-		Offset:   input.Offset,
-		Limit:    input.Limit,
-		Status:   input.Status,
-		Order:    input.Order,
-		MemberId: input.MemberId,
+		Viewer: viewer, AssigneeID: input.AssigneeID,
+		Offset: input.Offset,
+		Limit:  input.Limit,
+		Status: input.Status,
+		Order:  input.Order,
 	}
 	events, count, err := service.EventServiceApp.GetPublicEventsWithCount(filter)
 	if err != nil {
@@ -50,7 +63,7 @@ func (EventRouter) GetPublicEventByPage(c context.Context, input *struct {
 }
 
 func (er EventRouter) GetEventById(ctx context.Context, input *GetEventByIdInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin", "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin", "client")
 	if err != nil {
 		return nil, err
 	}
@@ -60,12 +73,12 @@ func (er EventRouter) GetEventById(ctx context.Context, input *GetEventByIdInput
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
-	if !canViewEvent(event, auth, clientId) {
+	if !canViewEvent(event, auth, clientUserID) {
 		return nil, huma.Error401Unauthorized("not authorized")
 	}
 
@@ -78,7 +91,7 @@ func (er EventRouter) GetEventById(ctx context.Context, input *GetEventByIdInput
 
 // return events that is accepted by current member
 func (EventRouter) GetMemberEventByPage(ctx context.Context, input *GetMemberEventByPageInput) (*util.CommonResponse[[]model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +115,7 @@ func (EventRouter) GetMemberEventByPage(ctx context.Context, input *GetMemberEve
 // ExportEventsToXlsx exports events to XLSX format
 // Note: This endpoint returns raw file data instead of CommonResponse
 func (EventRouter) ExportEventsToXlsx(ctx context.Context, input *ExportEventsToXlsxInput) (*huma.StreamResponse, error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +174,7 @@ func (EventRouter) ExportEventsToXlsx(ctx context.Context, input *ExportEventsTo
 }
 
 func (EventRouter) Accept(ctx context.Context, input *AcceptEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +192,7 @@ func (EventRouter) Accept(ctx context.Context, input *AcceptEventInput) (*util.C
 }
 
 func (EventRouter) Drop(ctx context.Context, input *DropEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -193,11 +206,16 @@ func (EventRouter) Drop(ctx context.Context, input *DropEventInput) (*util.Commo
 	if err := service.EventServiceApp.Act(&event, identity, util.Drop); err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
+	event.Member = nil
+	if !canViewEvent(event, auth, identity.ClientUserID) {
+		event.Logs = model.CreatePublicEvent(event).Logs
+		event.Photos = nil
+	}
 	return util.MakeCommonResponse(event), nil
 }
 
 func (EventRouter) Commit(ctx context.Context, input *CommitEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +236,7 @@ func (EventRouter) Commit(ctx context.Context, input *CommitEventInput) (*util.C
 }
 
 func (EventRouter) AlterCommit(ctx context.Context, input *AlterCommitEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +267,7 @@ func (EventRouter) UploadPhotos(ctx context.Context, input *UploadEventPhotosInp
 		}
 	}
 
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +313,7 @@ func (EventRouter) UploadPhotos(ctx context.Context, input *UploadEventPhotosInp
 }
 
 func (EventRouter) DeletePhoto(ctx context.Context, input *DeleteEventPhotoInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "member", "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "member", "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +338,7 @@ func (EventRouter) DeletePhoto(ctx context.Context, input *DeleteEventPhotoInput
 }
 
 func (EventRouter) RejectCommit(ctx context.Context, input *RejectCommitEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +356,7 @@ func (EventRouter) RejectCommit(ctx context.Context, input *RejectCommitEventInp
 }
 
 func (EventRouter) Close(ctx context.Context, input *CloseEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -356,14 +374,17 @@ func (EventRouter) Close(ctx context.Context, input *CloseEventInput) (*util.Com
 }
 
 func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClientEventByPageInput) (*util.CommonResponse[[]model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
+	}
+	if clientUserID == "" {
+		return util.MakePaginatedResponse([]model.Event{}, 0, input.Offset, input.Limit), nil
 	}
 	var status []string
 	if input.Status != "" {
@@ -375,7 +396,7 @@ func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClient
 		Status: status,
 		Order:  input.Order,
 	}
-	events, count, err := service.EventServiceApp.GetClientEventsWithCount(filter, clientId)
+	events, count, err := service.EventServiceApp.GetClientEventsWithCount(filter, clientUserID)
 	if err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
 	}
@@ -383,18 +404,18 @@ func (er EventRouter) GetClientEventByPage(ctx context.Context, input *GetClient
 }
 
 func (EventRouter) Create(ctx context.Context, input *CreateClientEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.EnsureClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
 	event := &model.Event{
-		ClientId:          clientId,
+		RequesterID:       clientUserID,
 		Model:             input.Body.Model,
 		Phone:             input.Body.Phone,
 		QQ:                input.Body.QQ,
@@ -409,7 +430,7 @@ func (EventRouter) Create(ctx context.Context, input *CreateClientEventInput) (*
 }
 
 func (er EventRouter) Update(ctx context.Context, input *UpdateClientEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
@@ -419,13 +440,12 @@ func (er EventRouter) Update(ctx context.Context, input *UpdateClientEventInput)
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
-	identity := middleware.CreateIdentityFromAuth(auth)
-	identity.ClientId = clientId
+	identity := model.Identity{Role: "client", ClientUserID: clientUserID}
 
 	if input.Body.Phone != "" {
 		event.Phone = input.Body.Phone
@@ -452,7 +472,7 @@ func (er EventRouter) Update(ctx context.Context, input *UpdateClientEventInput)
 }
 
 func (er EventRouter) Cancel(ctx context.Context, input *CancelClientEventInput) (*util.CommonResponse[model.Event], error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "client")
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "client")
 	if err != nil {
 		return nil, err
 	}
@@ -462,13 +482,12 @@ func (er EventRouter) Cancel(ctx context.Context, input *CancelClientEventInput)
 		return nil, err
 	}
 
-	clientId, err := middleware.GetClientIdFromAuth(auth)
+	clientUserID, err := middleware.ClientUserID(auth)
 	if err != nil {
 		return nil, err
 	}
 
-	identity := middleware.CreateIdentityFromAuth(auth)
-	identity.ClientId = clientId
+	identity := model.Identity{Role: "client", ClientUserID: clientUserID}
 
 	if err := service.EventServiceApp.Act(&event, identity, util.Cancel); err != nil {
 		return nil, huma.Error422UnprocessableEntity(err.Error())
@@ -478,8 +497,8 @@ func (er EventRouter) Cancel(ctx context.Context, input *CancelClientEventInput)
 
 var EventRouterApp = EventRouter{}
 
-func canViewEvent(event model.Event, auth *middleware.AuthContext, clientId int64) bool {
-	return service.CanViewEvent(event, model.Identity{Id: auth.ID, Role: auth.Role, ClientId: clientId})
+func canViewEvent(event model.Event, auth *middleware.AuthContext, clientUserID string) bool {
+	return service.CanViewEvent(event, model.Identity{Id: auth.ID, Role: auth.Role, ClientUserID: clientUserID})
 }
 
 type EventVisibilityInput struct {
@@ -487,16 +506,16 @@ type EventVisibilityInput struct {
 	EventPathInput
 }
 
-func (EventRouter) DeleteEvent(_ context.Context, input *EventVisibilityInput) (*struct{}, error) {
-	return changeEventVisibility(input, true)
+func (EventRouter) DeleteEvent(ctx context.Context, input *EventVisibilityInput) (*struct{}, error) {
+	return changeEventVisibility(ctx, input, true)
 }
 
-func (EventRouter) RestoreEvent(_ context.Context, input *EventVisibilityInput) (*struct{}, error) {
-	return changeEventVisibility(input, false)
+func (EventRouter) RestoreEvent(ctx context.Context, input *EventVisibilityInput) (*struct{}, error) {
+	return changeEventVisibility(ctx, input, false)
 }
 
-func changeEventVisibility(input *EventVisibilityInput, deleted bool) (*struct{}, error) {
-	auth, err := middleware.AuthenticateUser(input.Authorization, "admin")
+func changeEventVisibility(ctx context.Context, input *EventVisibilityInput, deleted bool) (*struct{}, error) {
+	auth, err := middleware.AuthenticateUserWithContext(ctx, input.Authorization, "admin")
 	if err != nil {
 		return nil, err
 	}
@@ -508,4 +527,40 @@ func changeEventVisibility(input *EventVisibilityInput, deleted bool) (*struct{}
 		return nil, huma.Error500InternalServerError("could not change event visibility")
 	}
 	return &struct{}{}, nil
+}
+
+func repairViewer(ctx context.Context) (model.Identity, error) {
+	auth := middleware.GetAuthContext(ctx)
+	if auth == nil {
+		return model.Identity{}, nil
+	}
+	v := middleware.CreateIdentityFromAuth(auth)
+	if auth.IsLegacyJWT {
+		if auth.Role == "client" {
+			v.ClientUserID = auth.ID
+			v.Id = ""
+		}
+	} else {
+		_, id, err := repo.FindAccountLinks(auth.User.UserInfo.Sub)
+		if err != nil {
+			return model.Identity{}, huma.Error503ServiceUnavailable("account unavailable")
+		}
+		v.ClientUserID = id
+	}
+	return v, nil
+}
+
+func repairContact(ctx context.Context, in *GetEventByIdInput) (*util.CommonResponse[service.RepairContact], error) {
+	v, err := repairViewer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if v.Id == "" && v.ClientUserID == "" {
+		return nil, huma.Error401Unauthorized("sign in required")
+	}
+	e, err := repo.GetEventByKey(in.EventId)
+	if err != nil || !(v.ClientUserID != "" && v.ClientUserID == e.RequesterID || service.CanContactAssignee(e, v)) {
+		return nil, huma.Error404NotFound("contact unavailable")
+	}
+	return util.MakeCommonResponse(service.PreferredContact(e)), nil
 }

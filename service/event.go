@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
-	"net/url"
 	"slices"
 	"time"
 
@@ -65,37 +63,26 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 	eventsExported := make([]model.EventExported, len(events))
 	for i, v := range events {
 		eventsExported[i] = model.EventExported{
-			EventId:          v.Event.Number,
-			MemberId:         v.Member.MemberId.String,
-			EventDescription: v.Event.Problem,
-			MemberName:       v.Member.Name.String,
-			MemberSection:    v.Member.Section.String,
-			MemberPhone:      v.Member.Phone.String,
-			EventSize:        v.Event.Size,
-			EventStatus:      v.Event.Status,
-			CreatedAt:        v.Event.GmtCreate,
-			ClosedAt:         v.Event.GmtModified,
+			EventId:     v.Event.Number,
+			UserID:      v.Member.UserID.String,
+			EventSize:   v.Event.Size,
+			EventStatus: v.Event.Status,
+			CreatedAt:   v.Event.GmtCreate,
+			ClosedAt:    v.Event.GmtModified,
 		}
-		log.Println("event", v.Event)
-		log.Println("closed_by", v.Admin)
-		if v.Admin.Member().MemberId != "" {
-			eventsExported[i].ClosedByMemberId = v.Admin.MemberId.String
-		}
+		eventsExported[i].ClosedByUserID = v.Admin.UserID.String
 	}
 	const MaxHour = 8
 	groupedByMember := make(map[string]model.EventExportedGroupedByMember)
 	for _, event := range eventsExported {
-		memberId := event.MemberId
-		if _, exists := groupedByMember[memberId]; !exists {
-			groupedByMember[memberId] = model.EventExportedGroupedByMember{
-				MemberId:      event.MemberId,
-				MemberName:    event.MemberName,
-				MemberSection: event.MemberSection,
-				MemberPhone:   event.MemberPhone,
-				Hour:          2, // Base hour for each member
+		userID := event.UserID
+		if _, exists := groupedByMember[userID]; !exists {
+			groupedByMember[userID] = model.EventExportedGroupedByMember{
+				UserID: event.UserID,
+				Hour:   2, // Base hour for each member
 			}
 		}
-		group := groupedByMember[memberId]
+		group := groupedByMember[userID]
 		sizeHour := EventSizeToHour(event.EventSize) // Increment hour count for each event
 		if sizeHour > 0 {
 			group.Hour += sizeHour
@@ -105,7 +92,7 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 		if group.Hour > MaxHour {
 			group.Hour = MaxHour // Cap the hour count at MaxHour
 		}
-		groupedByMember[memberId] = group
+		groupedByMember[userID] = group
 	}
 
 	result := make([]model.EventExportedGroupedByMember, 0, len(groupedByMember))
@@ -127,53 +114,18 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 		util.Logger.Error(err)
 		return nil, err
 	}
-	excelFile.SetCellValue(groupedByMemberSheet, "A1", "学号")
-	excelFile.SetCellValue(groupedByMemberSheet, "B1", "姓名")
-	excelFile.SetCellValue(groupedByMemberSheet, "C1", "班级")
-	excelFile.SetCellValue(groupedByMemberSheet, "D1", "联系方式")
-	excelFile.SetCellValue(groupedByMemberSheet, "E1", "时长")
-	for i, event := range result {
-		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("A%v", i+2), event.MemberId)
-		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("B%v", i+2), event.MemberName)
-		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("C%v", i+2), event.MemberSection)
-		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("D%v", i+2), event.MemberPhone)
-		excelFile.SetCellValue(groupedByMemberSheet, fmt.Sprintf("E%v", i+2), event.Hour)
+	excelFile.SetSheetRow(groupedByMemberSheet, "A1", &[]any{"用户 ID", "时长"})
+	for i, e := range result {
+		excelFile.SetSheetRow(groupedByMemberSheet, fmt.Sprintf("A%d", i+2), &[]any{e.UserID, e.Hour})
 	}
-	// Create detailed events sheet
 	overAllSheet := "事件明细"
-	_, err = excelFile.NewSheet(overAllSheet)
-	if err != nil {
-		util.Logger.Error(err)
+	if _, err = excelFile.NewSheet(overAllSheet); err != nil {
 		return nil, err
 	}
-	excelFile.SetCellValue(overAllSheet, "A1", "学号")
-	excelFile.SetCellValue(overAllSheet, "B1", "姓名")
-	excelFile.SetCellValue(overAllSheet, "C1", "班级")
-	excelFile.SetCellValue(overAllSheet, "D1", "事件编号")
-	excelFile.SetCellValue(overAllSheet, "E1", "事件描述")
-	excelFile.SetCellValue(overAllSheet, "F1", "工作量")
-	excelFile.SetCellValue(overAllSheet, "G1", "事件状态")
-	excelFile.SetCellValue(overAllSheet, "H1", "创建时间")
-	excelFile.SetCellValue(overAllSheet, "I1", "关闭时间")
-	excelFile.SetCellValue(overAllSheet, "J1", "审核人")
-	excelFile.SetCellValue(overAllSheet, "K1", "GithubIssue")
-	githubIssueBaseUrl := fmt.Sprintf("https://github.com/%v/%v/issues", viper.GetString("github.owner"), viper.GetString("GITHUB_REPO"))
-	for i, event := range eventsExported {
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("A%v", i+2), event.MemberId)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("B%v", i+2), event.MemberName)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("C%v", i+2), event.MemberSection)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("D%v", i+2), event.EventId)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("E%v", i+2), event.EventDescription)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("F%v", i+2), event.EventSize)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("G%v", i+2), event.EventStatus)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("H%v", i+2), event.CreatedAt)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("I%v", i+2), event.ClosedAt)
-		excelFile.SetCellValue(overAllSheet, fmt.Sprintf("J%v", i+2), event.ClosedByMemberId)
-		if event.EventGithubIssueNumber != 0 {
-			excelFile.SetCellValue(overAllSheet, fmt.Sprintf("K%v", i+2), fmt.Sprintf("%v/%v", githubIssueBaseUrl, event.EventGithubIssueNumber))
-		}
+	excelFile.SetSheetRow(overAllSheet, "A1", &[]any{"用户 ID", "事件编号", "工作量", "事件状态", "创建时间", "关闭时间", "审核用户 ID"})
+	for i, e := range eventsExported {
+		excelFile.SetSheetRow(overAllSheet, fmt.Sprintf("A%d", i+2), &[]any{e.UserID, e.EventId, e.EventSize, e.EventStatus, e.CreatedAt, e.ClosedAt, e.ClosedByUserID})
 	}
-
 	// Create metadata sheet last
 	metadataSheet := "导出信息"
 	_, err = excelFile.NewSheet(metadataSheet)
@@ -196,20 +148,20 @@ func (service EventService) ExportEventToXlsx(f repo.EventFilter, startTime, end
 	return excelFile, nil
 }
 
-func (service EventService) GetMemberEvents(f repo.EventFilter, memberId string) ([]model.Event, error) {
-	return repo.GetMemberEvents(f, memberId)
+func (service EventService) GetMemberEvents(f repo.EventFilter, userID string) ([]model.Event, error) {
+	return repo.GetMemberEvents(f, userID)
 }
 
-func (service EventService) GetClientEvents(f repo.EventFilter, clientId int64) ([]model.Event, error) {
-	return repo.GetClientEvents(f, clientId)
+func (service EventService) GetClientEvents(f repo.EventFilter, clientUserID string) ([]model.Event, error) {
+	return repo.GetClientEvents(f, clientUserID)
 }
 
-func (service EventService) GetPublicEventById(id string) (model.PublicEvent, error) {
+func (service EventService) GetPublicEventById(id string, viewer model.Identity) (model.PublicEvent, error) {
 	event, err := service.GetEventByKey(id)
 	if err != nil {
 		return model.PublicEvent{}, err
 	}
-	return model.CreatePublicEvent(event), nil
+	return RepairSummary(event, viewer), nil
 }
 
 func (service EventService) GetPublicEvents(f repo.EventFilter) ([]model.PublicEvent, error) {
@@ -219,7 +171,7 @@ func (service EventService) GetPublicEvents(f repo.EventFilter) ([]model.PublicE
 	}
 	publicEvents := make([]model.PublicEvent, len(events))
 	for i, v := range events {
-		publicEvents[i] = model.CreatePublicEvent(v)
+		publicEvents[i] = RepairSummary(v, f.Viewer)
 	}
 	return publicEvents, nil
 }
@@ -236,24 +188,24 @@ func (service EventService) GetPublicEventsWithCount(f repo.EventFilter) ([]mode
 	return events, count, nil
 }
 
-func (service EventService) GetMemberEventsWithCount(f repo.EventFilter, memberId string) ([]model.Event, int64, error) {
-	events, err := repo.GetMemberEvents(f, memberId)
+func (service EventService) GetMemberEventsWithCount(f repo.EventFilter, userID string) ([]model.Event, int64, error) {
+	events, err := repo.GetMemberEvents(f, userID)
 	if err != nil {
 		return nil, 0, err
 	}
-	count, err := repo.CountMemberEvents(f, memberId)
+	count, err := repo.CountMemberEvents(f, userID)
 	if err != nil {
 		return nil, 0, err
 	}
 	return events, count, nil
 }
 
-func (service EventService) GetClientEventsWithCount(f repo.EventFilter, clientId int64) ([]model.Event, int64, error) {
-	events, err := repo.GetClientEvents(f, clientId)
+func (service EventService) GetClientEventsWithCount(f repo.EventFilter, clientUserID string) ([]model.Event, int64, error) {
+	events, err := repo.GetClientEvents(f, clientUserID)
 	if err != nil {
 		return nil, 0, err
 	}
-	count, err := repo.CountClientEvents(f, clientId)
+	count, err := repo.CountClientEvents(f, clientUserID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -262,9 +214,9 @@ func (service EventService) GetClientEventsWithCount(f repo.EventFilter, clientI
 
 func (service EventService) CreateEvent(event *model.Event) error {
 	identity := model.Identity{
-		Id:       fmt.Sprint(event.ClientId),
-		ClientId: event.ClientId,
-		Role:     "client",
+
+		ClientUserID: event.RequesterID,
+		Role:         "client",
 	}
 	// Persist the repair and its first history entry together.
 	if err := service.Act(event, identity, util.Create); err != nil {
@@ -280,207 +232,79 @@ func (service EventService) Accept(event *model.Event, identity model.Identity) 
 	return nil
 }
 
-func (service EventService) SendActionNotify(event *model.Event, eventLog model.EventLog, identity model.Identity) {
-	if event == nil {
-		return
-	}
-
-	go func() {
-		err := service.SendActionNotifyViaMail(event, eventLog, identity)
-		if err != nil {
-			util.Logger.Error("send action notify via mail failed: ", err)
-		}
-	}()
-	go func() {
-		err := service.SendActionNotifyViaNSQ(event, eventLog, identity)
-		if err != nil {
-			util.Logger.Error("send action notify via nsq failed: ", err)
-		}
-	}()
-
+// External messages contain no identities, free text, photos, or contact details.
+func repairNotification(l model.EventLog) ([]byte, error) {
+	return json.Marshal(map[string]any{"event_id": l.EventId, "action": l.Action, "gmt_create": l.GmtCreate})
 }
 
-func (service EventService) SendActionNotifyViaNSQ(event *model.Event, eventLog model.EventLog, identity model.Identity) error {
+func notifyQueue(l model.EventLog) {
 	producer := util.GetNSQProducer()
 	if producer == nil {
-		return nil
+		return
 	}
-	mapEventLog := map[string]interface{}{
-		"event_id":    eventLog.EventId,
-		"member_id":   eventLog.MemberId,
-		"action":      eventLog.Action,
-		"problem":     event.Problem,
-		"model":       event.Model,
-		"gmt_create":  eventLog.GmtCreate,
-		"description": eventLog.Description,
+	payload, err := repairNotification(l)
+	if err != nil || producer.Publish(util.EventTopic(), payload) != nil {
+		util.Logger.Warn("repair notification failed")
 	}
-	if identity.Member.Alias != "" {
-		mapEventLog["member_alias"] = identity.Member.Alias
-	} else {
-		mapEventLog["member_alias"] = ""
-	}
-	jsonMap, _ := json.Marshal(mapEventLog)
-	return producer.Publish(util.EventTopic(), jsonMap)
 }
 
-func (service EventService) SendActionNotifyViaMail(event *model.Event, eventLog model.EventLog, identity model.Identity) error {
-	var recipients []model.Member
-
-	switch eventLog.Action {
-	case string(util.Create):
-		// Send to all members who have enabled new event notifications
-		optedInMembers, err := MemberServiceApp.GetMembersWithNotificationEnabled(model.NotifNewEventCreated)
-		if err != nil {
-			util.Logger.Errorf("failed to get members with enabled notifications: %v", err)
-			return nil
+func notifyMail(e model.Event, l model.EventLog) {
+	send := func(subject string, client bool) {
+		if subject == "" {
+			return
 		}
-		recipients = optedInMembers
-
-		// Also send to the client when event is created
-		if event.ClientId != 0 {
-			client, err := ClientServiceApp.GetClientById(event.ClientId)
-			if err == nil && client.LogtoId != "" {
-				logtoUser, err := LogtoServiceApp.FetchUserById(client.LogtoId)
-				if err == nil {
-					// Send client-friendly email
-					subject, bodyHTML := service.generateClientEmailContent(event, string(util.Create))
-					m := gomail.NewMessage()
-					m.SetHeader("To", logtoUser.PrimaryEmail)
-					m.SetHeader("Subject", subject)
-					m.SetBody("text/html", bodyHTML)
-
-					if err := util.SendMail(m); err != nil {
-						util.Logger.Errorf("failed to send email to client %s: %v", logtoUser.PrimaryEmail, err)
-					} else {
-						util.Logger.Tracef("send email for action '%s' to client %s", eventLog.Action, logtoUser.PrimaryEmail)
-					}
-				}
-			}
+		user, err := LogtoServiceApp.FetchUserById(subject)
+		if err != nil || user.PrimaryEmail == "" {
+			return
 		}
-
-	case string(util.Accept):
-		// Send to the acting member if they have event_assigned_to_me enabled
-		if identity.Member.LogtoId != "" {
-			member, err := MemberServiceApp.GetMemberByLogtoId(identity.Member.LogtoId)
-			if err == nil {
-				prefs := member.GetNotificationPreferences()
-				if prefs.EventAssignedToMe {
-					recipients = append(recipients, member)
-				}
-			}
-		}
-
-		// Also send to the client when event is accepted
-		if event.ClientId != 0 {
-			client, err := ClientServiceApp.GetClientById(event.ClientId)
-			if err == nil && client.LogtoId != "" {
-				logtoUser, err := LogtoServiceApp.FetchUserById(client.LogtoId)
-				if err == nil {
-					// Send client-friendly email
-					subject, bodyHTML := service.generateClientEmailContent(event, string(util.Accept))
-					m := gomail.NewMessage()
-					m.SetHeader("To", logtoUser.PrimaryEmail)
-					m.SetHeader("Subject", subject)
-					m.SetBody("text/html", bodyHTML)
-
-					if err := util.SendMail(m); err != nil {
-						util.Logger.Errorf("failed to send email to client %s: %v", logtoUser.PrimaryEmail, err)
-					} else {
-						util.Logger.Tracef("send email for action '%s' to client %s", eventLog.Action, logtoUser.PrimaryEmail)
-					}
-				}
-			}
-		}
-
-	case string(util.Drop), string(util.Commit), string(util.AlterCommit):
-		// Send to the acting member if they have event_assigned_to_me enabled
-		if identity.Member.LogtoId != "" {
-			member, err := MemberServiceApp.GetMemberByLogtoId(identity.Member.LogtoId)
-			if err == nil {
-				prefs := member.GetNotificationPreferences()
-				if prefs.EventAssignedToMe {
-					recipients = append(recipients, member)
-				}
-			}
-		}
-
-	case string(util.Cancel), string(util.Reject):
-		// Send to the assigned member if they have event_assigned_to_me enabled
-		if event.MemberId != "" {
-			member, err := MemberServiceApp.GetMemberById(event.MemberId)
-			if err == nil {
-				prefs := member.GetNotificationPreferences()
-				if prefs.EventAssignedToMe {
-					recipients = append(recipients, member)
-				}
-			}
-		}
-
-	case string(util.Close):
-		// Send to the assigned member if they have event_assigned_to_me enabled
-		if event.MemberId != "" {
-			member, err := MemberServiceApp.GetMemberById(event.MemberId)
-			if err == nil {
-				prefs := member.GetNotificationPreferences()
-				if prefs.EventAssignedToMe {
-					recipients = append(recipients, member)
-				}
-			}
-		}
-		// Also send to the client when event is closed
-		if event.ClientId != 0 {
-			client, err := ClientServiceApp.GetClientById(event.ClientId)
-			if err == nil && client.LogtoId != "" {
-				logtoUser, err := LogtoServiceApp.FetchUserById(client.LogtoId)
-				if err == nil {
-					// Send client-friendly email
-					subject, bodyHTML := service.generateClientEmailContent(event, string(util.Close))
-					m := gomail.NewMessage()
-					m.SetHeader("To", logtoUser.PrimaryEmail)
-					m.SetHeader("Subject", subject)
-					m.SetBody("text/html", bodyHTML)
-
-					if err := util.SendMail(m); err != nil {
-						util.Logger.Errorf("failed to send email to client %s: %v", logtoUser.PrimaryEmail, err)
-					} else {
-						util.Logger.Tracef("send email for action '%s' to client %s", eventLog.Action, logtoUser.PrimaryEmail)
-					}
-				}
-			}
-		}
-	}
-
-	// Send emails to all recipients
-	for _, recipient := range recipients {
-		if recipient.LogtoId == "" {
-			continue
-		}
-
-		// Fetch user email from Logto
-		logtoUser, err := LogtoServiceApp.FetchUserById(recipient.LogtoId)
-		if err != nil {
-			util.Logger.Errorf("fetch logto user failed for %s: %v", recipient.LogtoId, err)
-			continue
-		}
-
-		// Generate email subject and content based on action
-		subject, bodyHTML := service.generateEmailContent(event, eventLog)
-
-		// Create and send email
+		title, body := repairEmail(e, client)
 		m := gomail.NewMessage()
-		m.SetHeader("To", logtoUser.PrimaryEmail)
-		m.SetHeader("Subject", subject)
-		m.SetBody("text/html", bodyHTML)
-
-		if err := util.SendMail(m); err != nil {
-			util.Logger.Errorf("failed to send email to %s: %v", logtoUser.PrimaryEmail, err)
-			continue
+		m.SetHeader("To", user.PrimaryEmail)
+		m.SetHeader("Subject", title)
+		m.SetBody("text/plain", body)
+		if util.SendMail(m) != nil {
+			util.Logger.Warn("repair email failed")
 		}
-
-		util.Logger.Tracef("send email for action '%s' to %s", eventLog.Action, logtoUser.PrimaryEmail)
 	}
-
-	return nil
+	action := util.Action(l.Action)
+	if action == util.Create || action == util.Accept || action == util.Close {
+		if c, err := ClientServiceApp.GetClientByUserID(e.RequesterID); err == nil {
+			send(c.LogtoId, true)
+		}
+	}
+	if action == util.Create {
+		members, err := repo.GetMembersWithNotificationEnabled(model.NotifNewEventCreated)
+		if err != nil {
+			util.Logger.Warn("repair recipients unavailable")
+			return
+		}
+		for _, m := range members {
+			send(m.LogtoId, false)
+		}
+		return
+	}
+	id := e.AssigneeID
+	if action == util.Drop {
+		id = l.ActorID
+	}
+	if id == "" {
+		return
+	}
+	m, err := repo.GetActiveMemberByUserID(id)
+	if err != nil || (m.Role != "member" && m.Role != "admin") {
+		return
+	}
+	prefs := m.GetNotificationPreferences()
+	switch action {
+	case util.Accept:
+		if prefs.EventAssignedToMe {
+			send(m.LogtoId, false)
+		}
+	case util.Drop, util.Commit, util.AlterCommit, util.Cancel, util.Reject, util.Close:
+		if prefs.EventStatusChanged {
+			send(m.LogtoId, false)
+		}
+	}
 }
 
 func getEventStatusText(status string) string {
@@ -497,192 +321,22 @@ func getEventStatusText(status string) string {
 	return status
 }
 
-// generateClientEmailContent creates a client-friendly email for event notifications
-func (service EventService) generateClientEmailContent(event *model.Event, action string) (string, string) {
-	var actionTitle string
-	var actionMessage string
-	var statusText string
-
-	switch action {
-	case string(util.Create):
-		actionTitle = "工单已创建"
-		actionMessage = "您的维修工单已成功创建，我们将尽快为您安排维修人员。"
-		statusText = "待处理"
-	case string(util.Accept):
-		actionTitle = "工单已接受"
-		actionMessage = "您的维修工单已被维修人员接受，正在为您处理中。"
-		statusText = "维修中"
-	case string(util.Close):
-		actionTitle = "工单已完成"
-		actionMessage = "您的维修工单已成功完成，感谢您的耐心等待。"
-		statusText = "已完成"
-	default:
-		actionTitle = "工单状态更新"
-		actionMessage = ""
-		statusText = getEventStatusText(event.Status)
+func repairEmail(e model.Event, client bool) (string, string) {
+	host := viper.GetString("web.hostname")
+	if host == "" {
+		host = "nbtca.space"
 	}
-
-	subject := fmt.Sprintf("维修工单 #%v - %s", event.EventId, actionTitle)
-
-	// Build web URL with configurable hostname
-	webHostname := viper.GetString("web.hostname")
-	if webHostname == "" {
-		webHostname = "nbtca.space"
+	path := "/repair/admin?eventid="
+	if client {
+		path = "/repair/ticket-detail?eventId="
 	}
-
-	webURL := fmt.Sprintf("https://%s/repair/ticket-detail?eventId=%d", webHostname, event.EventId)
-
-	bodyHTML := fmt.Sprintf(`
-		<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-			<h2 style="color: #333;">%s</h2>
-			<p style="color: #666;">%s</p>
-			<div style="background-color: #f5f5f5; padding: 15px; border-radius: 5px; margin: 20px 0;">
-				<h3 style="margin-top: 0; color: #333;">当前状态: %s</h3>
-				<div style="margin: 10px 0;">
-					<span style="font-weight: bold; color: #555;">问题描述:</span>
-					<span style="color: #333;">%s</span>
-				</div>
-				<div style="margin: 10px 0;">
-					<span style="font-weight: bold; color: #555;">型号:</span>
-					<span style="color: #333;">%s</span>
-				</div>
-				<div style="margin: 10px 0;">
-					<span style="font-weight: bold; color: #555;">创建时间:</span>
-					<span style="color: #333;">%s</span>
-				</div>
-			</div>
-			<div style="margin-top: 20px;">
-				<a href="%s"
-				   style="display: inline-block; padding: 10px 20px; background-color: #0366d6; color: white; text-decoration: none; border-radius: 5px;">
-					查看工单详情
-				</a>
-			</div>
-			<p style="color: #999; font-size: 12px; margin-top: 30px;">
-				这是一封自动发送的邮件，请勿直接回复。
-			</p>
-		</div>
-	`, actionTitle, actionMessage, statusText, event.Problem, event.Model, util.FormatEmailDate(event.GmtCreate), webURL)
-
-	return subject, bodyHTML
-}
-
-func (service EventService) generateEmailContent(event *model.Event, eventLog model.EventLog) (string, string) {
-	var actionTitle string
-	var actionMessage string
-
-	switch eventLog.Action {
-	case string(util.Accept):
-		actionTitle = "工单已接受"
-		actionMessage = "您已接受此维修工单，请及时处理。"
-	case string(util.Cancel):
-		actionTitle = "工单已取消"
-		actionMessage = "此维修工单已被客户取消。"
-	case string(util.Drop):
-		actionTitle = "工单已放弃"
-		actionMessage = "您已放弃此维修工单，工单将重新开放。"
-	case string(util.Commit):
-		actionTitle = "工单已提交审核"
-		actionMessage = "您已提交此维修工单等待审核。"
-	case string(util.AlterCommit):
-		actionTitle = "工单提交已更新"
-		actionMessage = "您已更新此维修工单的提交内容。"
-	case string(util.Reject):
-		actionTitle = "工单已被驳回"
-		actionMessage = "您提交的维修工单未通过审核，请修改后重新提交。"
-		if eventLog.Description != "" {
-			actionMessage = fmt.Sprintf("您提交的维修工单未通过审核，原因：%s", eventLog.Description)
-		}
-	case string(util.Close):
-		actionTitle = "工单已完成"
-		actionMessage = "恭喜！此维修工单已成功完成并关闭。"
-	default:
-		actionTitle = "工单状态更新"
-		actionMessage = ""
-	}
-
-	subject := fmt.Sprintf("维修工单 #%v - %s", event.EventId, actionTitle)
-	statusText := getEventStatusText(event.Status)
-
-	// Build web URL with configurable hostname
-	webHostname := viper.GetString("web.hostname")
-	if webHostname == "" {
-		webHostname = "nbtca.space"
-	}
-
-	// Build URL with status filter and event ID
-	// Include all statuses in filter for better user experience
-	statusFilter := url.QueryEscape("open,accepted,committed,closed")
-	webURL := fmt.Sprintf("https://%s/repair/admin?page=1&status=%s&eventid=%d",
-		webHostname, statusFilter, event.EventId)
-
-	// Build contact info section - only show for actions other than Create
-	contactInfoHTML := ""
-	if eventLog.Action != string(util.Create) {
-		contactInfoHTML = fmt.Sprintf(`
-				<div style="margin: 10px 0;">
-					<span style="font-weight: bold; color: #555;">联系方式:</span>
-					<span style="color: #333;">手机: %s | QQ: %s</span>
-				</div>`, event.Phone, event.QQ)
-	}
-
-	bodyHTML := fmt.Sprintf(`
-		<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-			<h2 style="color: #333;">%s</h2>
-			<p style="color: #666;">%s</p>
-			<div style="background-color: #f5f5f5; padding: 15px; border-radius: 5px; margin: 20px 0;">
-				<h3 style="margin-top: 0; color: #333;">当前状态: %s</h3>
-				<div style="margin: 10px 0;">
-					<span style="font-weight: bold; color: #555;">问题描述:</span>
-					<span style="color: #333;">%s</span>
-				</div>
-				<div style="margin: 10px 0;">
-					<span style="font-weight: bold; color: #555;">型号:</span>
-					<span style="color: #333;">%s</span>
-				</div>
-				<div style="margin: 10px 0;">
-					<span style="font-weight: bold; color: #555;">创建时间:</span>
-					<span style="color: #333;">%s</span>
-				</div>%s
-			</div>
-			<div style="margin-top: 20px;">
-				<a href="%s"
-				   style="display: inline-block; padding: 10px 20px; background-color: #0366d6; color: white; text-decoration: none; border-radius: 5px;">
-					查看工单详情
-				</a>
-			</div>
-			<p style="color: #999; font-size: 12px; margin-top: 30px;">
-				这是一封自动发送的邮件，请勿直接回复。
-			</p>
-		</div>
-	`, actionTitle, actionMessage, statusText, event.Problem, event.Model, util.FormatEmailDate(event.GmtCreate), contactInfoHTML, webURL)
-
-	return subject, bodyHTML
+	title := fmt.Sprintf("维修工单 #%d - %s", e.EventId, getEventStatusText(e.Status))
+	return title, fmt.Sprintf("%s\n请登录查看工单详情。\nhttps://%s%s%d", title, host, path, e.EventId)
 }
 
 func RenderEventToMarkdownString(event *model.Event) string {
-	body := event.ToMarkdown()
-	log.Println("member", event.Member)
-	log.Println("closedBy", event.ClosedByMember)
-	memberAlias := ""
-	if event.Member != nil {
-		memberAlias = event.Member.Alias
-	}
-	closedByAlias := ""
-	if event.ClosedByMember != nil {
-		closedByAlias = event.ClosedByMember.Alias
-	}
-	body.HorizontalRule()
-	body.Table(md.TableSet{
-		Header: []string{"Field", "Value", "Description"},
-		Rows: [][]string{
-			{"Current Status", event.Status, ""},
-			{"Size", event.Size, ""},
-			{"Accepted By", memberAlias, ""},
-			{"Closed By", closedByAlias, ""},
-		},
-	})
-	body.HorizontalRule()
-
+	body := md.NewMarkdown(new(bytes.Buffer)).H2(fmt.Sprintf("Repair #%d", event.EventId))
+	body.PlainText(fmt.Sprintf("Status: %s", event.Status))
 	mermaidDiagram := `flowchart LR
 	A[Open] --> |Drop| B[Canceled]
 	A --> |Accept| C[Accepted]
@@ -713,15 +367,15 @@ func RenderEventToMarkdownString(event *model.Event) string {
 func RenderEventToGithubIssue(event *model.Event, issueNumber int, issueRequest *github.IssueRequest) (*github.Issue, *github.Response, error) {
 	bodyString := RenderEventToMarkdownString(event)
 	issueRequest.Body = &bodyString
-	title := fmt.Sprintf("%s(#%v)", event.Problem, event.EventId)
+	title := fmt.Sprintf("Repair #%d", event.EventId)
 	issueRequest.Title = &title
 	return util.EditIssue(issueNumber, issueRequest)
 }
 
-func syncEventActionToGithubIssue(event *model.Event, eventLog model.EventLog, identity model.Identity) error {
+func syncEventActionToGithubIssue(event *model.Event, eventLog model.EventLog) error {
 	if util.Action(eventLog.Action) == util.Create {
 		bodyString := RenderEventToMarkdownString(event)
-		title := fmt.Sprintf("%s(#%v)", event.Problem, event.EventId)
+		title := fmt.Sprintf("Repair #%d", event.EventId)
 		issue, _, err := util.CreateIssue(&github.IssueRequest{
 			Title:  &title,
 			Body:   &bodyString,
@@ -746,28 +400,10 @@ func syncEventActionToGithubIssue(event *model.Event, eventLog model.EventLog, i
 		return fmt.Errorf("event.GithubIssueId is not valid")
 	}
 
-	RenderEventToGithubIssue(event, int(event.GithubIssueNumber.Int64), &github.IssueRequest{})
-
-	buf := new(bytes.Buffer)
-	memberName := identity.Member.Alias
-	if identity.Member.LogtoId != "" {
-		logtoUser, err := LogtoServiceApp.FetchUserById(identity.Member.LogtoId)
-		if err != nil {
-			util.Logger.Error("fetch logto user failed: ", err)
-			return err
-		}
-		memberName = fmt.Sprintf("%v (%v)", logtoUser.Name, logtoUser.PrimaryEmail)
+	if _, _, err := RenderEventToGithubIssue(event, int(event.GithubIssueNumber.Int64), &github.IssueRequest{}); err != nil {
+		return err
 	}
-	description := md.NewMarkdown(buf).
-		H2(eventLog.Action).
-		PlainText(eventLog.Description)
-	if util.Action(eventLog.Action) == util.Cancel {
-		description = description.PlainText("Cancelled by client")
-	} else {
-		description = description.PlainText(fmt.Sprintf("By %s", memberName))
-	}
-	commentBody := description.String()
-
+	commentBody := fmt.Sprintf("Repair #%d · %s", event.EventId, eventLog.Action)
 	_, _, err := util.CreateIssueComment(int(event.GithubIssueNumber.Int64), &github.IssueComment{
 		Body: &commentBody,
 	})
@@ -839,14 +475,7 @@ func (service EventService) Act(event *model.Event, identity model.Identity, act
 	// append log
 	event.Logs = append(event.Logs, log)
 
-	err := syncEventActionToGithubIssue(event, log, identity)
-	if err != nil {
-		util.Logger.Error(err)
-	}
-
-	service.SendActionNotify(event, log, identity)
-	util.Logger.Tracef("event log: %v", log)
-
+	PublishRepair(repo.RepairChange{Event: *event, Log: log})
 	return nil
 }
 
@@ -867,7 +496,7 @@ func isPhotoEditable(status string) bool {
 }
 
 func isPhotoOwner(event model.Event, identity model.Identity) bool {
-	return identity.Role == "admin" || (identity.Id != "" && event.MemberId == identity.Id)
+	return identity.Role == "admin" || (identity.Id != "" && event.AssigneeID == identity.Id)
 }
 
 func checkPhotoCapacity(status string, count, adding int) error {
@@ -934,7 +563,7 @@ func (service EventService) AddPhotos(event *model.Event, identity model.Identit
 			removeUploaded()
 			return fmt.Errorf("%w: %w", ErrPhotoStorage, err)
 		}
-		photos = append(photos, model.EventPhoto{EventId: event.EventId, ObjectKey: key, MemberId: identity.Id, GmtCreate: util.GetDate()})
+		photos = append(photos, model.EventPhoto{EventId: event.EventId, ObjectKey: key, UploaderID: identity.Id, GmtCreate: util.GetDate()})
 	}
 	var rejected error
 	err = repo.CreateEventPhotos(event.EventId, photos, func(status string, count int) error {
@@ -1054,15 +683,6 @@ func (service EventService) fillMetadataSheet(
 	metadata ExportMetadata,
 	recordCount int,
 ) error {
-	// Query user information
-	member, err := MemberServiceApp.GetMemberById(metadata.UserId)
-	memberName := "未知"
-	memberSection := ""
-	if err == nil {
-		memberName = member.Name
-		memberSection = member.Section
-	}
-
 	// Set title style
 	titleStyle, _ := f.NewStyle(&excelize.Style{
 		Font:      &excelize.Font{Bold: true, Family: "Calibri", Size: 14},
@@ -1089,8 +709,6 @@ func (service EventService) fillMetadataSheet(
 	data := [][]interface{}{
 		{"导出时间", metadata.ExportTime.Format("2006-01-02 15:04:05")},
 		{"导出用户ID", metadata.UserId},
-		{"导出用户姓名", memberName},
-		{"导出用户班级", memberSection},
 		{"导出用户角色", metadata.UserRole},
 		{"", ""}, // Empty row
 		{"时间范围(开始)", formatMetadataDate(metadata.StartTime)},
@@ -1122,12 +740,10 @@ func (service EventService) fillMetadataSheet(
 var EventServiceApp = EventService{}
 
 // PublishRepair runs existing integrations only after a new command commits.
-// Keep the Logto lookup for mail separate from GitHub attribution (alias only).
-func PublishRepair(change repo.RepairChange, subject string) {
+func PublishRepair(change repo.RepairChange) {
 	e, l := change.Event, change.Log
-	actor := l.Actor
 	if viper.GetString("github.token") != "" {
-		if err := syncEventActionToGithubIssue(&e, l, actor); err != nil {
+		if err := syncEventActionToGithubIssue(&e, l); err != nil {
 			util.Logger.Warn("repair saved but GitHub sync failed")
 		} else if l.Action == string(util.Create) {
 			if err := repo.LinkRepairIssue(e); err != nil {
@@ -1135,21 +751,10 @@ func PublishRepair(change repo.RepairChange, subject string) {
 			}
 		}
 	}
-	if actor.Role != "client" {
-		actor.Member.LogtoId = subject
-	}
 	if viper.GetString("mail.host") != "" {
-		go func() {
-			if err := EventServiceApp.SendActionNotifyViaMail(&e, l, actor); err != nil {
-				util.Logger.Warn("repair email failed")
-			}
-		}()
+		go notifyMail(e, l)
 	}
 	if viper.GetString("nsq.host") != "" {
-		go func() {
-			if err := EventServiceApp.SendActionNotifyViaNSQ(&e, l, actor); err != nil {
-				util.Logger.Warn("repair notification failed")
-			}
-		}()
+		go notifyQueue(l)
 	}
 }

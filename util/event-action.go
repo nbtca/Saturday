@@ -68,7 +68,7 @@ var eventActionMap map[Action]eventActionHandler = map[Action]eventActionHandler
 		prevStatus: Open,
 		nextStatus: Accepted,
 		customLog: func(eh *eventActionHandler) model.EventLog {
-			eh.event.MemberId = eh.actor.Id
+			eh.event.AssigneeID = eh.actor.Id
 			return eh.createEventLog(createEventLogArgs{
 				Id: eh.actor.Id,
 			})
@@ -86,7 +86,7 @@ var eventActionMap map[Action]eventActionHandler = map[Action]eventActionHandler
 		prevStatus: Accepted,
 		nextStatus: Open,
 		customLog: func(eh *eventActionHandler) model.EventLog {
-			eh.event.MemberId = ""
+			eh.event.AssigneeID = ""
 			return eh.createEventLog(createEventLogArgs{
 				Id: eh.actor.Id,
 			})
@@ -119,7 +119,7 @@ var eventActionMap map[Action]eventActionHandler = map[Action]eventActionHandler
 		prevStatus: Committed,
 		nextStatus: Closed,
 		customLog: func(eh *eventActionHandler) model.EventLog {
-			eh.event.ClosedBy = eh.actor.Id
+			eh.event.CloserID = eh.actor.Id
 			return eh.createEventLog(createEventLogArgs{
 				Id: eh.actor.Id,
 			})
@@ -150,10 +150,10 @@ func MakeEventActionHandler(action Action, event *model.Event, identity model.Id
 // check if the action is valid
 func (eh *eventActionHandler) ValidateAction() error {
 	roles := []string{eh.actor.Role}
-	if eh.actor.Id == eh.event.MemberId {
+	if eh.actor.Id != "" && (eh.actor.Role == "admin" || eh.actor.Role == "member") && eh.actor.Id == eh.event.AssigneeID {
 		roles = append(roles, "member_current")
 	}
-	if eh.actor.ClientId != 0 && eh.actor.ClientId == eh.event.ClientId {
+	if eh.actor.ClientUserID != "" && eh.actor.ClientUserID == eh.event.RequesterID {
 		roles = append(roles, "client_current")
 	}
 	if len(eh.role) != 0 {
@@ -192,7 +192,7 @@ func (eh *eventActionHandler) createEventLog(args createEventLogArgs) model.Even
 		ToStatus:    eh.nextStatus,
 		Actor:       eh.actor,
 		Action:      string(eh.action),
-		MemberId:    args.Id,
+		ActorID:     args.Id,
 		Description: args.Description,
 		GmtCreate:   GetDate(),
 	}
@@ -210,11 +210,9 @@ func (eh *eventActionHandler) Handle() model.EventLog {
 	}
 
 	Logger.WithFields(logrus.Fields{
-		"event_id":    eventLog.EventId,
-		"action":      eventLog.Action,
-		"member_id":   eventLog.MemberId,
-		"gmt_create":  eventLog.GmtCreate,
-		"description": eventLog.Description,
+		"event_id":   eventLog.EventId,
+		"action":     eventLog.Action,
+		"gmt_create": eventLog.GmtCreate,
 	}).Info("new event action")
 
 	return eventLog

@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nbtca/saturday/repo"
+	"github.com/nbtca/saturday/service"
 	"github.com/nbtca/saturday/util"
 )
 
@@ -68,7 +69,7 @@ func registerIntake(s *mcp.Server) {
 				return nil, formDraft{}, err
 			}
 			r, err := repo.ReadRepair(ctx, q.ID, false)
-			if err != nil || a.user.ClientId == 0 || r.Event.ClientId != a.user.ClientId || r.Event.Status != util.Open {
+			if err != nil || a.user.ClientUserID == "" || r.Event.RequesterID != a.user.ClientUserID || r.Event.Status != util.Open {
 				return nil, formDraft{}, repo.ErrRepairAccess
 			}
 			return nil, formDraft{ID: q.ID, Version: r.Version}, nil
@@ -112,13 +113,10 @@ func registerContact(s *mcp.Server) {
 		}
 		r, err := repo.ReadRepair(ctx, q.ID, false)
 		e := r.Event
-		if err != nil || !a.Contact || e.MemberId != a.user.Id || (e.Status != "accepted" && e.Status != "committed") {
+		if err != nil || !a.Contact || !service.CanContactAssignee(e, a.user) {
 			return nil, channel{}, repo.ErrRepairAccess
 		}
-		name, value := "phone", e.Phone
-		if e.ContactPreference == "qq" && e.QQ != "" {
-			name, value = "qq", e.QQ
-		}
-		return &mcp.CallToolResult{Meta: mcp.Meta{"contact": value}}, channel{name}, nil
+		contact := service.PreferredContact(e)
+		return &mcp.CallToolResult{Meta: mcp.Meta{"contact": contact.Value}}, channel{contact.Channel}, nil
 	})
 }

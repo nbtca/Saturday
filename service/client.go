@@ -1,8 +1,6 @@
 package service
 
 import (
-	"fmt"
-
 	"github.com/nbtca/saturday/model"
 	"github.com/nbtca/saturday/repo"
 	"github.com/nbtca/saturday/util"
@@ -12,7 +10,7 @@ type ClientService struct {
 }
 
 func (service ClientService) CreateClientToken(client model.Client) (string, error) {
-	res, err := util.CreateToken(util.Payload{Who: fmt.Sprint(client.ClientId), Role: "client"})
+	res, err := util.CreateToken(util.Payload{Who: client.UserID, Role: "client"})
 	return res, err
 }
 
@@ -32,8 +30,8 @@ func (service ClientService) GetClientByLogtoId(logtoId string) (model.Client, e
 	return client, nil
 }
 
-func (service ClientService) GetClientById(clientId int64) (model.Client, error) {
-	client, err := repo.GetClientById(clientId)
+func (service ClientService) GetClientByUserID(clientUserID string) (model.Client, error) {
+	client, err := repo.GetClientByUserID(clientUserID)
 	if err != nil {
 		return model.Client{}, err
 	}

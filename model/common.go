@@ -1,8 +1,8 @@
 package model
 
 type Identity struct {
-	Id       string
-	ClientId int64
-	Member   Member
-	Role     string
+	Id           string
+	ClientUserID string
+	Member       Member
+	Role         string
 }

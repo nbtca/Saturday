@@ -7,11 +7,11 @@ import (
 )
 
 type RepairFilter struct {
-	Recipient string `json:"-"`
-	Name      string
-	EventID   int64  `db:"event_id"`
-	MemberID  string `db:"member_id"`
-	Status    string
+	Recipient  string `json:"-"`
+	Name       string
+	EventID    int64  `db:"event_id"`
+	AssigneeID string `db:"assignee_id" json:"MemberID"` // Keep the internal digest format for existing private cursors.
+	Status     string
 }
 
 type RepairOccurrence struct {
@@ -29,10 +29,11 @@ func LatestRepairPosition(ctx context.Context) (int64, error) {
 func RepairOccurrences(ctx context.Context, f RepairFilter, after, through int64, limit int) ([]RepairOccurrence, error) {
 	var rows []RepairOccurrence
 	if f.Recipient != "" {
-		err := db.SelectContext(ctx, &rows, `SELECT j.position,j.name,j.event_number AS event_id,j.member_id,j.status,j.occurred_at
+		err := db.SelectContext(ctx, &rows, `SELECT j.position,j.name,j.event_number AS event_id,coalesce(j.assignee_id::text,'') AS assignee_id,j.status,j.occurred_at
  FROM repair_journal j JOIN event e ON j.event_id=e.id
  JOIN users u ON u.id=split_part($1,':',1)::uuid
- LEFT JOIN user_role ur ON ur.user_id=u.id LEFT JOIN role r USING(role_id)
+ LEFT JOIN member_profile p ON p.user_id=u.id AND p.deleted_at IS NULL
+ LEFT JOIN user_role ur ON ur.user_id=p.user_id LEFT JOIN role r USING(role_id)
  WHERE e.deleted_at IS NULL AND j.name=$2 AND j.position>$3 AND j.position<=$4
  AND ($5::bigint=0 OR j.event_number=$5) AND ($6::text='' OR j.status=$6)
  AND encode(sha256(convert_to(u.logto_id,'UTF8')),'hex')=split_part($1,':',2)
@@ -48,10 +49,11 @@ func RepairOccurrences(ctx context.Context, f RepairFilter, after, through int64
 	if f.Name != "repair.created" && f.Name != "repair.assigned" && f.Name != "repair.status_changed" {
 		return nil, sql.ErrNoRows
 	}
-	err := db.SelectContext(ctx, &rows, `SELECT position, name, event_number AS event_id, member_id, status, occurred_at FROM repair_journal j
+	err := db.SelectContext(ctx, &rows, `SELECT position, name, event_number AS event_id, coalesce(assignee_id::text,'') AS assignee_id, status, occurred_at FROM repair_journal j
  WHERE EXISTS (SELECT FROM event_view e WHERE e.id=j.event_id) AND name=$1 AND position>$2 AND position<=$3
- AND ($4::bigint=0 OR event_number=$4) AND ($5::text='' OR member_id=$5) AND ($6::text='' OR status=$6)
- ORDER BY position LIMIT $7`, f.Name, after, through, f.EventID, f.MemberID, f.Status, limit)
+ AND ($4::bigint=0 OR event_number=$4) AND ($5::text='' OR assignee_id=nullif($5,'')::uuid)
+ AND (name<>'repair.assigned' OR EXISTS (SELECT FROM member_view m WHERE m.user_id=j.assignee_id AND m.visibility='public' AND m.deleted_at IS NULL AND m.role IN ('member','admin'))) AND ($6::text='' OR status=$6)
+ ORDER BY position LIMIT $7`, f.Name, after, through, f.EventID, f.AssigneeID, f.Status, limit)
 	return rows, err
 }
 

@@ -23,7 +23,6 @@ type UpdateRequest struct {
 	Size              string `json:"size" db:"size" `
 }
 type CreateEventRequest struct {
-	ClientId          int64  `json:"clientId" db:"client_id"`
 	Model             string `json:"model" binding:"omitempty,max=40"`
 	Phone             string `json:"phone" binding:"required,omitempty,len=11,numeric"`
 	QQ                string `json:"qq" binding:"omitempty,min=5,max=20,numeric"`

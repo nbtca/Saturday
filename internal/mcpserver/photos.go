@@ -68,7 +68,7 @@ func photoAccess(ctx context.Context, q eventID) (access, repo.RepairSnapshot, e
 		return a, repo.RepairSnapshot{}, repo.ErrRepairAccess
 	}
 	r, err := repo.ReadRepair(ctx, q.ID, true)
-	if err != nil || !(a.Review || a.Work && r.Event.MemberId == a.user.Id) {
+	if err != nil || !(a.Review || a.Work && r.Event.AssigneeID == a.user.Id) {
 		return a, r, repo.ErrRepairAccess
 	}
 	return a, r, nil

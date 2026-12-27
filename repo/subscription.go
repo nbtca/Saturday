@@ -44,10 +44,10 @@ func SaveSubscription(ctx context.Context, s *Subscription, seal func([]byte) ([
 		return err
 	}
 	var old Subscription
-	err = tx.GetContext(ctx, &old, `SELECT credentials,position FROM repair_subscription WHERE id=$1 AND owner_id=$2 AND expires_at>now() FOR UPDATE`, s.ID, s.OwnerID)
+	err = tx.GetContext(ctx, &old, `SELECT id,credentials,position FROM repair_subscription WHERE `+subscriptionMatch+` AND expires_at>now() FOR UPDATE`, s.matchArgs()...)
 	switch {
 	case err == nil:
-		s.Position = old.Position
+		s.ID, s.Position = old.ID, old.Position
 	case errors.Is(err, sql.ErrNoRows):
 		var count int
 		if err = tx.GetContext(ctx, &count, "SELECT count(*) FROM repair_subscription WHERE owner_id=$1 AND expires_at>now()", s.OwnerID); err != nil {
@@ -64,22 +64,31 @@ func SaveSubscription(ctx context.Context, s *Subscription, seal func([]byte) ([
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO repair_subscription
- (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,member_id,status,position,expires_at,recipient)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ (id,owner_id,endpoint_hash,verified_at,credentials,name,event_id,assignee_id,status,position,expires_at,recipient)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,'')::uuid,$9,$10,$11,$12)
  ON CONFLICT(id) DO UPDATE SET recipient=EXCLUDED.recipient,credentials=EXCLUDED.credentials, verified_at=EXCLUDED.verified_at,
  expires_at=EXCLUDED.expires_at,position=EXCLUDED.position,
  next_attempt=CASE WHEN repair_subscription.expires_at<=now() THEN now() ELSE repair_subscription.next_attempt END,
  attempts=CASE WHEN repair_subscription.expires_at<=now() THEN 0 ELSE repair_subscription.attempts END,
  lease=CASE WHEN repair_subscription.expires_at<=now() THEN '' ELSE repair_subscription.lease END`,
-		s.ID, s.OwnerID, s.EndpointHash, s.VerifiedAt, encrypted, s.Name, s.EventID, s.MemberID, s.Status, s.Position, s.ExpiresAt, s.Recipient)
+		s.ID, s.OwnerID, s.EndpointHash, s.VerifiedAt, encrypted, s.Name, s.EventID, s.AssigneeID, s.Status, s.Position, s.ExpiresAt, s.Recipient)
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func RemoveSubscription(ctx context.Context, id, owner string) error {
-	_, err := db.ExecContext(ctx, "DELETE FROM repair_subscription WHERE id=$1 AND owner_id=$2", id, owner)
+// IDs are also authenticated encryption associated data. Match the logical
+// subscription across filter migrations and reuse its original ID on refresh.
+const subscriptionMatch = `owner_id=$1 AND endpoint_hash=$2 AND name=$3 AND event_id=$4
+ AND assignee_id IS NOT DISTINCT FROM nullif($5,'')::uuid AND status=$6`
+
+func (s *Subscription) matchArgs() []any {
+	return []any{s.OwnerID, s.EndpointHash, s.Name, s.EventID, s.AssigneeID, s.Status}
+}
+
+func RemoveSubscription(ctx context.Context, s *Subscription) error {
+	_, err := db.ExecContext(ctx, "DELETE FROM repair_subscription WHERE "+subscriptionMatch, s.matchArgs()...)
 	return err
 }
 
@@ -92,7 +101,7 @@ func ClaimSubscription(ctx context.Context, lease string) (*Subscription, error)
  WHERE expires_at>now() AND next_attempt<=now()
  AND position<(SELECT COALESCE(max(position),0) FROM repair_journal)
  ORDER BY next_attempt FOR UPDATE SKIP LOCKED LIMIT 1)
- RETURNING id,name,recipient,event_id,member_id,status,position,credentials,expires_at,attempts,lease`, lease)
+ RETURNING id,name,recipient,event_id,coalesce(assignee_id::text,'') AS assignee_id,status,position,credentials,expires_at,attempts,lease`, lease)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

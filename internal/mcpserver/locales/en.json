@@ -11,6 +11,7 @@
   "listError": "Could not load repairs.",
   "repair": "Repair",
   "member": "Member {id}",
+  "undisclosed": "Assignee unavailable",
   "unassigned": "Unassigned",
   "updated": "{assignee} · Updated {date}",
   "status.open": "Open",

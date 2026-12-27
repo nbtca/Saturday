@@ -17,10 +17,10 @@ func ExistRole(role string) (bool, error) {
 	return true, nil
 }
 
-func SetMemberRole(memberId string, role string, conn *sqlx.Tx) error {
+func SetMemberRole(userID string, role string, conn *sqlx.Tx) error {
 	_, err := conn.Exec(`INSERT INTO user_role (user_id, role_id)
-		VALUES ((SELECT user_id FROM member_profile WHERE student_id=$1),
+		VALUES ($1,
 		        (SELECT role_id FROM role WHERE role=$2))
-		ON CONFLICT (user_id) DO UPDATE SET role_id=excluded.role_id`, memberId, role)
+		ON CONFLICT (user_id) DO UPDATE SET role_id=excluded.role_id`, userID, role)
 	return err
 }

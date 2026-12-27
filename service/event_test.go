@@ -45,7 +45,7 @@ func (m *memoryStore) SignURL(key string) (string, error) { return "https://sign
 
 func TestValidatePhotoUpload(t *testing.T) {
 	member := model.Identity{Id: "2333333333", Role: "member"}
-	accepted := model.Event{EventId: 1, MemberId: "2333333333", Status: util.Accepted}
+	accepted := model.Event{EventId: 1, AssigneeID: "2333333333", Status: util.Accepted}
 
 	types, err := service.ValidatePhotoUpload(accepted, member, []service.PhotoUpload{upload(jpegBytes), upload(webpBytes)})
 	if err != nil || strings.Join(types, ",") != "image/jpeg,image/webp" {
@@ -71,12 +71,12 @@ func TestValidatePhotoUpload(t *testing.T) {
 	}{
 		{"other member", accepted, model.Identity{Id: "1111111111", Role: "member"}, []service.PhotoUpload{upload(jpegBytes)}},
 		{"client", accepted, model.Identity{Role: "client"}, []service.PhotoUpload{upload(jpegBytes)}},
-		{"open event", model.Event{MemberId: "2333333333", Status: util.Open}, member, []service.PhotoUpload{upload(jpegBytes)}},
-		{"closed event", model.Event{MemberId: "2333333333", Status: util.Closed}, member, []service.PhotoUpload{upload(jpegBytes)}},
+		{"open event", model.Event{AssigneeID: "2333333333", Status: util.Open}, member, []service.PhotoUpload{upload(jpegBytes)}},
+		{"closed event", model.Event{AssigneeID: "2333333333", Status: util.Closed}, member, []service.PhotoUpload{upload(jpegBytes)}},
 		{"no files", accepted, member, nil},
 		{"png", accepted, member, []service.PhotoUpload{upload(jpegBytes), upload(pngBytes)}},
 		{"too large", accepted, member, []service.PhotoUpload{{File: bytes.NewReader(jpegBytes), Size: 5<<20 + 1}}},
-		{"over 20", model.Event{MemberId: "2333333333", Status: util.Accepted, Photos: make([]model.EventPhoto, 20)}, member, []service.PhotoUpload{upload(jpegBytes)}},
+		{"over 20", model.Event{AssigneeID: "2333333333", Status: util.Accepted, Photos: make([]model.EventPhoto, 20)}, member, []service.PhotoUpload{upload(jpegBytes)}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -90,7 +90,7 @@ func TestValidatePhotoUpload(t *testing.T) {
 func TestAddPhotosRejectsWithoutWriting(t *testing.T) {
 	store := &memoryStore{}
 	util.Photos = store
-	event := model.Event{EventId: 1, MemberId: "2333333333", Status: util.Accepted}
+	event := model.Event{EventId: 1, AssigneeID: "2333333333", Status: util.Accepted}
 	err := service.EventServiceApp.AddPhotos(&event, model.Identity{Id: "2333333333", Role: "member"},
 		[]service.PhotoUpload{upload(jpegBytes), upload(pngBytes)})
 	if err == nil || len(store.puts) != 0 {
@@ -101,7 +101,7 @@ func TestAddPhotosRejectsWithoutWriting(t *testing.T) {
 func TestAddPhotosReportsStorageFailure(t *testing.T) {
 	store := &memoryStore{failOn: 2}
 	util.Photos = store
-	event := model.Event{EventId: 1, MemberId: "2333333333", Status: util.Accepted}
+	event := model.Event{EventId: 1, AssigneeID: "2333333333", Status: util.Accepted}
 	err := service.EventServiceApp.AddPhotos(&event, model.Identity{Id: "2333333333", Role: "member"},
 		[]service.PhotoUpload{upload(jpegBytes), upload(webpBytes)})
 	if !errors.Is(err, service.ErrPhotoStorage) {
@@ -123,7 +123,7 @@ func TestSignPhotos(t *testing.T) {
 func TestRemovePhotoRejectsOtherMembers(t *testing.T) {
 	store := &memoryStore{}
 	util.Photos = store
-	event := model.Event{EventId: 1, MemberId: "2333333333", Status: util.Accepted}
+	event := model.Event{EventId: 1, AssigneeID: "2333333333", Status: util.Accepted}
 	for _, identity := range []model.Identity{{Id: "1111111111", Role: "member"}, {Role: "client"}} {
 		if err := service.EventServiceApp.RemovePhoto(event, identity, 1); err == nil {
 			t.Errorf("%v removed a photo", identity)

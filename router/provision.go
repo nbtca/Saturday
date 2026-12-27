@@ -62,17 +62,17 @@ func (MemberRouter) Invite(ctx context.Context, in *InviteMemberInput) (*util.Co
 	return util.MakeCommonResponse(email), nil
 }
 
-type ProvisionMemberInput struct {
+type AcceptInvitationInput struct {
 	AuthenticatedInput
-	MemberId string `path:"MemberId" pattern:"^[0-9]{10}$"`
-	Body     struct {
+	Body struct {
+		StudentID  string `json:"studentId" pattern:"^[0-9]{10}$"`
 		Invitation string `json:"invitation" pattern:"^[a-f0-9]{64}$"`
 		Name       string `json:"name" minLength:"1" maxLength:"20"`
 		Section    string `json:"section" minLength:"1" maxLength:"20"`
 	}
 }
 
-func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*util.CommonResponse[string], error) {
+func acceptInvitation(ctx context.Context, in *AcceptInvitationInput) (*struct{}, error) {
 	bearer, ok := strings.CutPrefix(in.Authorization, "Bearer ")
 	if !ok || bearer == "" {
 		return nil, huma.Error401Unauthorized("请先登录受邀账号。")
@@ -89,7 +89,7 @@ func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*u
 	if name == "" || section == "" {
 		return nil, huma.Error422UnprocessableEntity("请填写姓名和专业班级。")
 	}
-	err = repo.AcceptInvitation(ctx, in.Body.Invitation, info.Email, info.Sub, in.MemberId, func(actor string) error {
+	err = repo.AcceptInvitation(ctx, in.Body.Invitation, info.Email, info.Sub, in.Body.StudentID, func(actor string) error {
 		user, err := l.FindActiveUserByEmail(info.Email)
 		if err != nil {
 			return huma.Error502BadGateway("暂时无法核对账号，请重试。")
@@ -97,7 +97,7 @@ func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*u
 		if user == nil || user.Id != info.Sub {
 			return huma.Error403Forbidden("请核对登录账号及其主邮箱。")
 		}
-		return provisionRepairMember(ctx, in.MemberId, name, section, actor, user)
+		return provisionRepairMember(ctx, in.Body.StudentID, name, section, actor, user)
 	})
 	if errors.Is(err, repo.ErrInvitation) {
 		return nil, huma.Error403Forbidden("邀请已失效或邮箱不匹配，请核对登录账号或申请重新发送。")
@@ -109,10 +109,10 @@ func (MemberRouter) Provision(ctx context.Context, in *ProvisionMemberInput) (*u
 		}
 		return nil, huma.Error500InternalServerError("无法保存开通结果，请重试。")
 	}
-	return util.MakeCommonResponse(in.MemberId), nil
+	return nil, nil
 }
 
-func provisionRepairMember(ctx context.Context, memberID, name, section, actor string, user *service.FetchLogtoUsersResponse) error {
+func provisionRepairMember(ctx context.Context, studentID, name, section, actor string, user *service.FetchLogtoUsersResponse) error {
 	l := service.LogtoServiceApp
 	roles, err := l.FetchUserRole(user.Id)
 	if err != nil {
@@ -123,10 +123,10 @@ func provisionRepairMember(ctx context.Context, memberID, name, section, actor s
 		return huma.Error409Conflict("This account is a repair administrator")
 	}
 	alias := user.UserName
-	if alias == "" || len([]rune(alias)) > 50 {
-		alias = memberID
+	if alias == "" || strings.Contains(alias, studentID) || len([]rune(alias)) > 50 {
+		alias = "Volunteer"
 	}
-	member := model.Member{MemberId: memberID, LogtoId: user.Id, Name: name, Section: section, Alias: alias, CreatedBy: actor}
+	member := model.Member{StudentID: studentID, LogtoId: user.Id, Name: name, Section: section, Alias: alias, CreatorID: actor}
 	save := func(active bool) error {
 		err := repo.ProvisionMember(ctx, member, active)
 		if errors.Is(err, repo.ErrMemberConflict) {
@@ -147,13 +147,13 @@ func provisionRepairMember(ctx context.Context, memberID, name, section, actor s
 		// Another admin or a timed-out POST may already have applied the grant.
 		roles, verifyErr := l.FetchUserRole(user.Id)
 		if verifyErr != nil || service.MemberServiceApp.MapLogtoUserRole(roles) != "member" {
-			util.Logger.Warnf("Repair member grant pending: actor=%s member=%s error=%v", actor, member.MemberId, err)
+			util.Logger.Warn("Repair member grant pending")
 			return huma.Error502BadGateway("成员档案已保存，权限开通暂未完成，请稍后用相同资料重试。")
 		}
 		if err := save(true); err != nil {
 			return err
 		}
 	}
-	util.Logger.Infof("Repair member provisioned: actor=%s member=%s", actor, member.MemberId)
+	util.Logger.Info("Repair member provisioned")
 	return nil
 }
